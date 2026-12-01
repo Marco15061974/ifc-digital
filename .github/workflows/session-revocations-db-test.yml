@@ -178,3 +178,5 @@ jobs:
         run: python -m sprint342.auth_service_v5_test
       - name: Run authentication V5 database integration tests
         run: python -m sprint342.auth_service_v5_db_test
+      - name: Run Staging V5 HTTP security tests
+        run: python sprint342/server_staging_v5_test.py
