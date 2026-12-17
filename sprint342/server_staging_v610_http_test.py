@@ -334,5 +334,127 @@ class HTTPV610Tests(unittest.TestCase):
         self.assertEqual(status, 403)
 
 
+    def test_15_user_lifecycle(self):
+        from sprint342 import (
+            user_management_reactivate_v68_integration_test
+            as lifecycle
+        )
+        from sprint342.session_tokens_v68 import create_session_v68
+
+        auth = self.fixture.auth
+        deactivate = lifecycle.UserManagementDeactivateV68(auth)
+        reactivate = lifecycle.UserManagementReactivateV68(auth)
+
+        with auth.connect() as conn:
+            identity = conn.execute(
+                "SELECT current_database(), current_user"
+            ).fetchone()
+            self.assertEqual(identity, ("ifc_test", "ifc_test"))
+
+            admin_version = conn.execute(
+                """
+                SELECT session_version FROM ifc_users
+                WHERE id = 1 AND active = TRUE
+                """
+            ).fetchone()[0]
+
+        admin_token = create_session_v68(
+            1, self.secret, admin_version
+        )
+
+        def cleanup_audit():
+            with auth.connect() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM ifc_access_audit
+                    WHERE target_user_id = %s
+                    """,
+                    (self.uid,),
+                )
+
+        self.addCleanup(cleanup_audit)
+
+        self.prepare_project()
+
+        old_token = self.login()
+
+        status, _ = self.request(
+            "/api/v1/auth/me", token=old_token
+        )
+        self.assertEqual(status, 200)
+
+        status, _ = self.project_request(old_token)
+        self.assertEqual(status, 200)
+
+        deactivate.deactivate_internal_user(
+            admin_token, self.uid
+        )
+
+        status, _ = self.request(
+            "/api/v1/auth/me", token=old_token
+        )
+        self.assertEqual(status, 401)
+
+        status, _ = self.project_request(old_token)
+        self.assertEqual(status, 401)
+
+        status, body = self.request(
+            "/api/v1/auth/login",
+            method="POST",
+            payload={
+                "email": self.email,
+                "password": self.password,
+            },
+        )
+        self.assertEqual(status, 401)
+        self.assertNotIn("token", body)
+
+        result = reactivate.reactivate_internal_user(
+            admin_token, self.uid
+        )
+        self.assertTrue(result["active"])
+        self.assertEqual(result["session_version"], 2)
+
+        status, _ = self.request(
+            "/api/v1/auth/me", token=old_token
+        )
+        self.assertEqual(status, 401)
+
+        status, _ = self.project_request(old_token)
+        self.assertEqual(status, 401)
+
+        new_token = self.login()
+        self.assertNotEqual(old_token, new_token)
+
+        claims = verify_session_v68(
+            new_token, self.secret
+        )
+        self.assertEqual(claims["sv"], 2)
+
+        status, body = self.request(
+            "/api/v1/auth/me", token=new_token
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["user"]["id"], self.uid)
+
+        status, _ = self.project_request(new_token)
+        self.assertEqual(status, 200)
+
+        with auth.connect() as conn:
+            count = conn.execute(
+                """
+                SELECT COUNT(*) FROM ifc_access_audit
+                WHERE target_user_id = %s
+                AND action IN (
+                    'user.deactivated_v68',
+                    'user.reactivated_v68'
+                )
+                """,
+                (self.uid,),
+            ).fetchone()[0]
+
+        self.assertEqual(count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
