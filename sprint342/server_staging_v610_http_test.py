@@ -184,5 +184,155 @@ class HTTPV610Tests(unittest.TestCase):
         self.assertEqual(status, 401)
 
 
+    def prepare_project(self, role="editor",
+                        permission="projects.read",
+                        grant=True, expired=False):
+
+        self.project_id = "PRJ-V610-" + self.email.split("@")[0]
+
+        with self.fixture.auth.connect() as conn:
+            identity = conn.execute(
+                "SELECT current_database(), current_user"
+            ).fetchone()
+
+            self.assertEqual(identity, ("ifc_test", "ifc_test"))
+
+            if grant:
+                result = conn.execute(
+                    """
+                    INSERT INTO ifc_user_permissions
+                        (user_id, permission_id, allowed)
+                    SELECT %s, id, TRUE
+                    FROM ifc_permissions
+                    WHERE code = %s
+                    """,
+                    (self.uid, permission),
+                )
+                self.assertEqual(result.rowcount, 1)
+
+            conn.execute(
+                """
+                INSERT INTO ifc_project_access
+                    (user_id, project_id, access_role,
+                     granted_at, expires_at)
+                VALUES (
+                    %s, %s, %s,
+                    NOW() - INTERVAL '2 days',
+                    CASE WHEN %s
+                        THEN NOW() - INTERVAL '1 day'
+                        ELSE NULL
+                    END
+                )
+                """,
+                (self.uid, self.project_id, role, expired),
+            )
+
+    def project_request(self, token,
+                        permission="projects.read",
+                        project_id=None):
+
+        from urllib.parse import urlencode
+
+        query = urlencode({
+            "project_id": project_id or self.project_id,
+            "permission": permission,
+        })
+
+        return self.request(
+            "/api/v1/project-permissions/check?" + query,
+            token=token,
+        )
+
+    def test_08_project_allowed(self):
+        self.prepare_project()
+        status, body = self.project_request(self.login())
+        self.assertEqual(status, 200)
+        self.assertTrue(body["allowed"])
+        self.assertEqual(body["project_id"], self.project_id)
+        self.assertEqual(body["permission"], "projects.read")
+
+    def test_09_foreign_project_denied(self):
+        self.prepare_project()
+        token = self.login()
+
+        status, _ = self.project_request(token)
+        self.assertEqual(status, 200)
+
+        status, _ = self.project_request(
+            token, project_id=self.project_id + "-OTHER"
+        )
+        self.assertEqual(status, 403)
+
+    def test_10_missing_permission(self):
+        self.prepare_project(grant=False)
+        status, _ = self.project_request(self.login())
+        self.assertEqual(status, 403)
+
+    def test_11_project_role_restriction(self):
+        self.prepare_project(
+            role="viewer",
+            permission="measurements.write",
+        )
+        status, _ = self.project_request(
+            self.login(), permission="measurements.write"
+        )
+        self.assertEqual(status, 403)
+
+    def test_12_revoked_project_access(self):
+        self.prepare_project()
+        token = self.login()
+
+        status, _ = self.project_request(token)
+        self.assertEqual(status, 200)
+
+        with self.fixture.auth.connect() as conn:
+            result = conn.execute(
+                """
+                UPDATE ifc_project_access
+                SET revoked_at = NOW()
+                WHERE user_id = %s AND project_id = %s
+                """,
+                (self.uid, self.project_id),
+            )
+            self.assertEqual(result.rowcount, 1)
+
+        status, _ = self.project_request(token)
+        self.assertEqual(status, 403)
+
+    def test_13_expired_project_access(self):
+        self.prepare_project(expired=True)
+        status, _ = self.project_request(self.login())
+        self.assertEqual(status, 403)
+
+    def test_14_external_finance_denied(self):
+        self.prepare_project(
+            role="manager",
+            permission="finance.read",
+        )
+
+        token = self.login()
+        status, _ = self.project_request(
+            token, permission="finance.read"
+        )
+        self.assertEqual(status, 200)
+
+        with self.fixture.auth.connect() as conn:
+            result = conn.execute(
+                """
+                UPDATE ifc_users
+                SET account_type = 'external'
+                WHERE id = %s AND email = %s
+                """,
+                (self.uid, self.email),
+            )
+            self.assertEqual(result.rowcount, 1)
+
+        token = self.login()
+        status, _ = self.project_request(
+            token, permission="finance.read"
+        )
+        self.assertEqual(status, 403)
+
+
 if __name__ == "__main__":
     unittest.main()
