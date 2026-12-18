@@ -357,8 +357,9 @@ Bitte zuerst anmelden.
 
 const API = location.origin;
 const trustedOrigin =
-    location.protocol === 'http:' &&
-    ['127.0.0.1', 'localhost'].includes(location.hostname);
+    location.origin === 'https://vigilant-fiesta-xrrxx49vg9vqcv5rr-8080.app.github.dev' ||
+    (location.protocol === 'http:' &&
+    ['127.0.0.1', 'localhost'].includes(location.hostname));
 const $ = id => document.getElementById(id);
 
 let token = null;
