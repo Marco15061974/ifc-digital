@@ -456,5 +456,119 @@ class HTTPV610Tests(unittest.TestCase):
         self.assertEqual(count, 2)
 
 
+    def test_16_legacy_measurements_get(self):
+        token = self.login()
+        status, body = self.request(
+            "/api/v1/measurements", token=token
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(
+            body["message"], "Measurements unavailable"
+        )
+
+    def test_17_legacy_measurements_post(self):
+        token = self.login()
+        status, body = self.request(
+            "/api/v1/measurements",
+            method="POST",
+            token=token,
+            payload={},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(
+            body["message"], "Measurements unavailable"
+        )
+
+    def test_18_subcontractors_missing_token(self):
+        status, body = self.request(
+            "/api/v1/subcontractors"
+        )
+        self.assertEqual(status, 401)
+        self.assertNotIn("subcontractors", body)
+
+    def test_19_subcontractors_read_denied(self):
+        token = self.login()
+        status, body = self.request(
+            "/api/v1/subcontractors", token=token
+        )
+        self.assertEqual(status, 403)
+        self.assertNotIn("subcontractors", body)
+
+    def test_20_subcontractors_write_denied(self):
+        token = self.login()
+        status, body = self.request(
+            "/api/v1/subcontractors",
+            method="POST",
+            token=token,
+            payload={
+                "company_name": "IFC Security Test",
+                "contact_name": "Test",
+                "contact_email": "security@ifc.example",
+            },
+        )
+        self.assertEqual(status, 403)
+        self.assertNotIn("subcontractor", body)
+
+    def test_21_legacy_api_key_rejected(self):
+        import secrets
+
+        fake_key = secrets.token_hex(32)
+
+        with patch.object(
+            v69.server, "API_TOKEN", fake_key
+        ):
+            self.assertFalse(v69.server.LEGACY_ENABLED)
+
+            for method in ("GET", "POST"):
+                with self.subTest(method=method):
+                    status, body = self.request(
+                        "/api/v1/subcontractors",
+                        method=method,
+                        token=fake_key,
+                        payload={} if method == "POST" else None,
+                    )
+                    self.assertEqual(status, 401)
+
+    def test_22_subcontractors_read_allowed(self):
+        auth = self.fixture.auth
+
+        self.assertEqual(
+            v69.server.DATABASE_URL,
+            "postgresql://ifc_test@127.0.0.1:55432/ifc_test"
+        )
+
+        with auth.connect() as conn:
+            identity = conn.execute(
+                "SELECT current_database(), current_user"
+            ).fetchone()
+
+            self.assertEqual(
+                identity, ("ifc_test", "ifc_test")
+            )
+
+            result = conn.execute(
+                """
+                INSERT INTO ifc_user_permissions
+                    (user_id, permission_id, allowed)
+                SELECT %s, id, TRUE
+                FROM ifc_permissions
+                WHERE code = 'subcontractors.manage'
+                ON CONFLICT (user_id, permission_id)
+                DO UPDATE SET allowed = TRUE
+                """,
+                (self.uid,),
+            )
+            self.assertEqual(result.rowcount, 1)
+
+        token = self.login()
+
+        status, body = self.request(
+            "/api/v1/subcontractors", token=token
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "ok")
+        self.assertIsInstance(body["subcontractors"], list)
+
+
 if __name__ == "__main__":
     unittest.main()
