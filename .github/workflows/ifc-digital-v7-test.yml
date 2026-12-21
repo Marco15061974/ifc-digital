@@ -1,4 +1,4 @@
-name: IFC Digital V7 - 106 Regressionstests
+name: IFC Digital V7 - 115 Regressionstests
 
 'on':
   push:
@@ -143,7 +143,7 @@ jobs:
           print("CI database ready: five fictional users")
           PY
 
-      - name: Run 106 regression tests (seven groups)
+      - name: Run 115 regression tests (eight groups)
         run: |
           python -B - <<'PY'
           import os
@@ -182,6 +182,9 @@ jobs:
               ("V7.3 HTTP", 9, (
                   "server_staging_v73_http_test",
               )),
+              ("V7.4 server and UI", 9, (
+                  "server_staging_v74_test",
+              )),
           )
 
           # One independent Python process per group.
@@ -205,7 +208,7 @@ jobs:
           sys.exit(0 if ok else 1)
           """
 
-          assert sum(expected for _, expected, _ in groups) == 106
+          assert sum(expected for _, expected, _ in groups) == 115
           rows = []
           all_ok = True
           for label, expected, modules in groups:
@@ -222,7 +225,7 @@ jobs:
               summary.write("## IFC Digital V7 regression\n\n")
               summary.write("| Test group | Expected | Result |\n|---|---:|---|\n")
               summary.write("\n".join(rows) + "\n\n")
-              summary.write("**106/106 passed**\n" if all_ok else "**Regression failed**\n")
+              summary.write("**115/115 passed**\n" if all_ok else "**Regression failed**\n")
 
           if not all_ok:
               raise SystemExit(1)
