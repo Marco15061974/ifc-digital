@@ -189,7 +189,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V2 · Staging</b>
+<b>IFC Digital Premium V7.4 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -389,8 +389,11 @@ Bitte zuerst anmelden.
 'use strict';
 
 const API = location.origin;
+const privateCodespaceOrigin =
+    location.origin === 'https://vigilant-fiesta-xrrxx49vg9vqcv5rr-8080.app.github.dev';
+
 const trustedOrigin =
-    location.origin === 'https://vigilant-fiesta-xrrxx49vg9vqcv5rr-8080.app.github.dev' ||
+    privateCodespaceOrigin ||
     (location.protocol === 'http:' &&
     ['127.0.0.1', 'localhost'].includes(location.hostname));
 const $ = id => document.getElementById(id);
@@ -877,7 +880,7 @@ const response=await fetch(API+path,{
 ...options,
 cache:'no-store',
 mode:'same-origin',
-credentials:'omit',
+credentials:privateCodespaceOrigin ? 'same-origin' : 'omit',
 redirect:'error',
 signal:AbortSignal.timeout(15000),
 headers:{

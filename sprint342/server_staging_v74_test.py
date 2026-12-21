@@ -187,6 +187,13 @@ class V74UIHTTPTests(unittest.TestCase):
 
         self.assertIn(b"createUserForm", body)
         self.assertIn(b"openCreateUser", body)
+        self.assertIn(
+            b"credentials:privateCodespaceOrigin ?",
+            body,
+        )
+        self.assertIn(b"mode:'same-origin'", body)
+        self.assertIn(b"redirect:'error'", body)
+
 
         self.assertEqual(headers["cache-control"], "no-store")
         self.assertEqual(headers["x-frame-options"], "DENY")
