@@ -22,7 +22,7 @@ jobs:
         ports:
           - '127.0.0.1:55433:5432'
         options: >-
-          --health-cmd 'pg_isready -U ifc_browser -d ifc_browser_test'
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
