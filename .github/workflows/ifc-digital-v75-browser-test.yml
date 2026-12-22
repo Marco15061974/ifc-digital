@@ -1,4 +1,4 @@
-name: IFC Digital V7.6 - 12 API- und 34 Browsertests
+name: IFC Digital V7.6 - API, Datenbank und Browser
 
 'on':
   push:
@@ -51,3 +51,35 @@ jobs:
           path: browser-results-v75/
           if-no-files-found: warn
           retention-days: 7
+
+  rename-db-tests:
+    name: V7.6 - 6 PostgreSQL Rename Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 6 real HTTP and PostgreSQL tests
+        run: python -B -m sprint342.server_staging_v76_db_test --database-ready
