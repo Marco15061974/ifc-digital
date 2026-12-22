@@ -1,4 +1,4 @@
-name: IFC Digital V7.6 - API, Datenbank und Browser
+name: IFC Digital V7.6.3 - API, Datenbank und Browser
 
 'on':
   push:
@@ -42,12 +42,12 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Run real browser tests against fictional local data
-        run: python -B -m sprint342.browser_v75 --database-ready
+        run: python -B -m sprint342.browser_v763 --database-ready
       - name: Upload browser test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: ifc-browser-v75-report
+          name: ifc-browser-v763-report
           path: browser-results-v75/
           if-no-files-found: warn
           retention-days: 7

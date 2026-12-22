@@ -1,0 +1,300 @@
+"""V7.6.3: retain 34 browser tests and add 24 rename browser tests."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+import psycopg
+from playwright.sync_api import expect, sync_playwright
+
+from sprint342.browser_v75 import (
+    BrowserFlows, LocalEnvironment, PROFILES, REPORT, ROOT, docker_start,
+)
+
+
+def configure_ui(environment):
+    if not getattr(environment, 'owns_fixture', False):
+        raise RuntimeError('Fresh disposable database fixture required')
+    from sprint342 import server_staging_v74 as v74
+    from sprint342 import server_staging_v76 as v76
+    v74.v4.UI_FILE = ROOT / 'sprint342/ifc_premium_v763_staging.html'
+    v74.v4.load_ui()
+    environment.httpd.RequestHandlerClass = v76.Handler
+
+
+class RenameBrowserFlows(BrowserFlows):
+
+    def ready_to_edit(self, account='monteur'):
+        self.login()
+        self.users()
+        self.press('[data-edit-user="' + str(self.env.ids[account]) + '"]')
+        expect(self.page.locator('#renameUserForm')).to_be_visible()
+
+    def save_name(self, name, status=200):
+        self.page.locator('#editUserName').fill(name)
+        return self.action('#saveUserName', '/api/v1/users/rename', 'POST', status)
+
+    def assert_name_and_audit(self, name='Browser Monteur', count=0,
+                              account='monteur'):
+        with self.env.connect() as conn:
+            actual = conn.execute('SELECT display_name FROM ifc_users WHERE id=%s',
+                                  (self.env.ids[account],)).fetchone()[0]
+            audits = conn.execute("SELECT count(*) FROM ifc_access_audit "
+                                  "WHERE action='user.renamed_v66'").fetchone()[0]
+        self.assertEqual(actual, name)
+        self.assertEqual(audits, count)
+
+    def test_76_01_save_and_refresh_list(self):
+        self.ready_to_edit()
+        expect(self.page.locator('#editUserName')).to_have_value('Browser Monteur')
+        expect(self.page.locator('#editUserEmail')).to_have_text(
+            'monteur-browser@ifc.example')
+        self.save_name('  Fiktiver Monteur ÄÖÜ  ')
+        expect(self.page.locator('#renameUserStatus')).to_have_text(
+            'Name erfolgreich geändert.')
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        expect(self.page.locator('#usersList')).to_contain_text('Fiktiver Monteur ÄÖÜ')
+        expect(self.page.locator('#usersList tbody tr')).to_have_count(5)
+        self.assert_name_and_audit('Fiktiver Monteur ÄÖÜ', 1)
+
+    def test_76_02_cancel_discards_input(self):
+        self.ready_to_edit()
+        self.page.locator('#editUserName').fill('Diesen Namen verwerfen')
+        self.press('#cancelRenameUser')
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        expect(self.page.locator('#editUserName')).to_have_value('')
+        expect(self.page.locator('#editUserEmail')).to_be_empty()
+        self.assert_name_and_audit()
+
+    def test_76_03_whitespace_name_does_not_send_request(self):
+        self.ready_to_edit()
+        requests = []
+        self.page.on('request', lambda request: requests.append(request.url)
+                     if request.method == 'POST' and
+                     request.url.endswith('/api/v1/users/rename') else None)
+        self.page.locator('#editUserName').fill('   ')
+        self.press('#saveUserName')
+        expect(self.page.locator('#renameUserStatus')).to_have_text(
+            'Bitte einen Namen mit 1 bis 120 Zeichen eingeben.')
+        self.assertEqual(requests, [])
+        self.assert_name_and_audit()
+
+    def test_76_04_name_is_rendered_as_text(self):
+        self.ready_to_edit()
+        name = '<b>Fiktiv & Ä</b>'
+        self.save_name(name)
+        row = self.page.locator('#usersList tbody tr').filter(
+            has_text='monteur-browser@ifc.example')
+        expect(row).to_contain_text(name)
+        expect(row.locator('b')).to_have_count(0)
+        self.assert_name_and_audit(name, 1)
+
+    def test_76_05_installer_has_no_edit_controls(self):
+        self.login('monteur')
+        self.users(403)
+        expect(self.page.locator('[data-edit-user]')).to_have_count(0)
+        expect(self.page.locator('#saveUserName')).to_be_disabled()
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        self.assert_name_and_audit()
+
+    def test_76_06_external_account_has_no_edit_button(self):
+        self.login()
+        self.users()
+        row = self.page.locator('#usersList tbody tr').filter(
+            has_text='extern-browser@ifc.example')
+        expect(row.locator('button')).to_have_count(0)
+        expect(self.page.locator('[data-edit-user]')).to_have_count(4)
+
+    def test_76_07_permission_withdrawal_closes_editor(self):
+        self.ready_to_edit()
+        with self.env.connect() as conn:
+            conn.execute("INSERT INTO ifc_user_permissions "
+                         "(user_id, permission_id, allowed) "
+                         "SELECT %s, id, FALSE FROM ifc_permissions "
+                         "WHERE code='users.manage'", (self.env.ids['admin'],))
+        self.save_name('Nicht erlaubt', 403)
+        expect(self.page.locator('#usersStatus')).to_have_text('Keine Berechtigung.')
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        expect(self.page.locator('#editUserName')).to_have_value('')
+        expect(self.page.locator('#usersList')).to_be_empty()
+        expect(self.page.locator('#openCreateUser')).to_be_disabled()
+        self.assert_name_and_audit()
+
+    def test_76_08_logout_clears_rename_editor(self):
+        self.ready_to_edit()
+        self.page.locator('#editUserName').fill('Nicht speichern')
+        self.nav('login')
+        self.action('#signOut', '/api/v1/auth/logout', 'POST', 200)
+        expect(self.page.locator('#loginStatus')).to_have_text(
+            'Erfolgreich und serverseitig abgemeldet.')
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        expect(self.page.locator('#editUserName')).to_have_value('')
+        expect(self.page.locator('#editUserEmail')).to_be_empty()
+        expect(self.page.locator('#renameUserStatus')).to_be_hidden()
+        self.assert_name_and_audit()
+
+    def test_76_09_own_name_updates_session_display(self):
+        self.ready_to_edit('admin')
+        self.save_name('Fiktive Projektleitung')
+        expect(self.page.locator('#userTag')).to_have_text('Fiktive Projektleitung')
+        expect(self.page.locator('#sessionInfo')).to_contain_text(
+            'Fiktive Projektleitung')
+        expect(self.page.locator('#usersList')).to_contain_text('Fiktive Projektleitung')
+        self.assert_name_and_audit('Fiktive Projektleitung', 1, 'admin')
+
+    def test_76_10_inactive_account_stays_inactive(self):
+        self.ready_to_edit('inaktiv')
+        self.save_name('Fiktives ruhendes Konto')
+        row = self.page.locator('#usersList tbody tr').filter(
+            has_text='inaktiv-browser@ifc.example')
+        expect(row).to_contain_text('Fiktives ruhendes Konto')
+        expect(row).to_contain_text('Deaktiviert')
+        with self.env.connect() as conn:
+            active = conn.execute('SELECT active FROM ifc_users WHERE id=%s',
+                                  (self.env.ids['inaktiv'],)).fetchone()[0]
+        self.assertFalse(active)
+
+    def test_76_11_deleted_account_requires_refresh(self):
+        self.ready_to_edit()
+        with self.env.connect() as conn:
+            conn.execute('DELETE FROM ifc_users WHERE id=%s',
+                         (self.env.ids['monteur'],))
+        self.save_name('Nicht vorhanden', 404)
+        expect(self.page.locator('#renameUserStatus')).to_have_text(
+            'Benutzer nicht mehr verfügbar. Bitte Benutzerliste aktualisieren.')
+        expect(self.page.locator('#renameUserForm')).to_be_hidden()
+        expect(self.page.locator('#usersList')).to_be_empty()
+        expect(self.page.locator('#openCreateUser')).to_be_disabled()
+        self.users()
+        expect(self.page.locator('#usersList tbody tr')).to_have_count(4)
+
+    def test_76_12_storage_error_has_no_success_message(self):
+        self.ready_to_edit()
+        with self.env.connect() as conn:
+            conn.execute("""
+                CREATE FUNCTION ifc_v763_reject_audit() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.action = 'user.renamed_v66' THEN
+                        RAISE EXCEPTION 'intentional v763 audit failure';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+                CREATE TRIGGER ifc_v763_audit_failure BEFORE INSERT
+                ON ifc_access_audit FOR EACH ROW
+                EXECUTE FUNCTION ifc_v763_reject_audit();
+            """)
+        try:
+            self.save_name('Darf nicht bleiben', 503)
+            expect(self.page.locator('#renameUserStatus')).to_have_text(
+                'Änderung nicht bestätigt. Bitte Benutzerliste aktualisieren.')
+            expect(self.page.locator('#renameUserForm')).to_be_hidden()
+            expect(self.page.locator('#usersList')).to_be_empty()
+            expect(self.page.locator('#openCreateUser')).to_be_disabled()
+            expect(self.page.locator('#loadUsers')).to_be_enabled()
+            self.assert_name_and_audit()
+        finally:
+            with self.env.connect() as conn:
+                conn.execute('DROP TRIGGER ifc_v763_audit_failure ON ifc_access_audit')
+                conn.execute('DROP FUNCTION ifc_v763_reject_audit()')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--database-ready', action='store_true')
+    parser.add_argument('--chromium-executable')
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    REPORT.mkdir(exist_ok=True)
+    environment = LocalEnvironment()
+    container_id = None
+    result = None
+    errors = []
+    code = 1
+    try:
+        if not args.database_ready:
+            container_id = docker_start()
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                with environment.connect():
+                    break
+            except psycopg.OperationalError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Disposable database did not become ready')
+                time.sleep(0.5)
+        environment.prepare()
+        configure_ui(environment)
+        original = unittest.defaultTestLoader.getTestCaseNames(BrowserFlows)
+        new = [name for name in unittest.defaultTestLoader.getTestCaseNames(
+            RenameBrowserFlows) if name.startswith('test_76_')]
+        if len(original) != 17 or len(new) != 12:
+            raise RuntimeError('Expected 17 original and 12 new browser scenarios')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, executable_path=args.chromium_executable)
+            try:
+                tests = []
+                for case, names in ((BrowserFlows, original), (RenameBrowserFlows, new)):
+                    for profile in PROFILES:
+                        for name in names:
+                            test = case(name)
+                            test.env = environment
+                            test.browser = browser
+                            test.profile = profile
+                            tests.append(test)
+                with (REPORT / 'tests.txt').open('w', encoding='utf-8') as output:
+                    result = unittest.TextTestRunner(stream=output, verbosity=2).run(
+                        unittest.TestSuite(tests))
+                print((REPORT / 'tests.txt').read_text(), flush=True)
+                if (result.wasSuccessful() and result.testsRun == 58
+                        and not result.skipped and not result.expectedFailures):
+                    code = 0
+            finally:
+                browser.close()
+    except Exception as exc:
+        errors.append(type(exc).__name__ + ': ' + str(exc))
+        print(errors[-1], file=sys.stderr)
+    finally:
+        try:
+            environment.close()
+        except Exception as exc:
+            errors.append('Fixture cleanup: ' + str(exc))
+            code = 1
+        if container_id:
+            stopped = subprocess.run(['docker', 'stop', '--time', '5', container_id],
+                                     capture_output=True, text=True)
+            if stopped.returncode:
+                errors.append('Could not stop own container: ' + container_id)
+                code = 1
+        summary = {
+            'version': 'V7.6.3', 'status': 'PASS' if code == 0 else 'FAIL',
+            'expected': 58, 'run': result.testsRun if result else 0,
+            'original_tests': 34, 'new_rename_tests': 24,
+            'failures': len(result.failures) if result else 0,
+            'errors': len(result.errors) if result else 0,
+            'skipped': len(result.skipped) if result else 0,
+            'postgres': getattr(environment, 'pg_version', None),
+            'chromium_executable': args.chromium_executable or 'playwright-bundled',
+            'profiles': [profile[0] for profile in PROFILES],
+            'fixture_cleanup': not errors and getattr(environment, 'owns_fixture', False),
+            'setup_or_cleanup_errors': errors,
+        }
+        (REPORT / 'summary.json').write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False) + '\n')
+        print(json.dumps(summary, ensure_ascii=False), flush=True)
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+                output.write('## V7.6.3 browser tests\n\n' + summary['status'] + ': '
+                             + str(summary['run']) + '/58 executed.\n\n'
+                             '34 original tests and 24 rename tests.\n')
+    return code
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
