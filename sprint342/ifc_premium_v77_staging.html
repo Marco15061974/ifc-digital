@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.7 – Test</title>
+<title>IFC Digital Premium V7.7.3 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -190,7 +190,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.7 · Staging</b>
+<b>IFC Digital Premium V7.7.3 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -405,7 +405,7 @@ Bitte zuerst anmelden.
 <div id="usersList" style="overflow-x:auto"></div>
 </div>
 </section>
-<footer>IFC Digital Premium V7.7 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.7.3 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -445,12 +445,14 @@ const tasks = [
 ];
 
 function show(view){
+const enteringUsers = view === 'users' && $('users').classList.contains('hidden');
 document.querySelectorAll('#nav button').forEach(b=>{
 b.classList.toggle('active',b.dataset.view===view);
 });
 document.querySelectorAll('main>section').forEach(s=>{
 s.classList.toggle('hidden',s.id!==view);
 });
+if(enteringUsers && validSession())loadUsers();
 }
 
 document.querySelectorAll('#nav button').forEach(b=>{
@@ -1287,6 +1289,7 @@ $('apiState').textContent='Staging-Sitzung aktiv';
 $('sessionInfo').textContent='Angemeldet: '+name+' · Benutzer-ID '+user.id;
 $('dashboardConnection').textContent='Staging-Sitzung aktiv · Projekte weiterhin Demo-Daten';
 
+status('usersStatus','Benutzerliste wird beim Öffnen geladen.');
 status('loginStatus','Staging-Anmeldung erfolgreich.','ok');
 updateCountdown();
 
@@ -1298,6 +1301,7 @@ resetSession('Keine Anmeldung möglich: '+e.message,'error');
 $('password').value='';
 busy=false;
 updateButtons();
+if(!$('users').classList.contains('hidden') && validSession())loadUsers();
 }
 });
 

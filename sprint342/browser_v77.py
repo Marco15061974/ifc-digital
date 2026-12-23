@@ -1,4 +1,4 @@
-"""V7.7: 34 original, 24 rename and 6 status browser tests."""
+"""V7.7.3: 34 original, 24 rename and 6 status browser tests."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ import psycopg
 from playwright.sync_api import expect, sync_playwright
 
 from sprint342.browser_v75 import (
-    BrowserFlows, LocalEnvironment, PROFILES, REPORT, ROOT, docker_start,
+    BrowserFlows as LegacyBrowserFlows, LocalEnvironment, PROFILES, REPORT, ROOT, docker_start,
 )
 
 
@@ -24,6 +24,25 @@ def configure_ui(environment):
     v74.v4.UI_FILE = ROOT / 'sprint342/ifc_premium_v77_staging.html'
     v74.v4.load_ui()
     environment.httpd.RequestHandlerClass = v76.Handler
+
+
+
+class BrowserFlows(LegacyBrowserFlows):
+    def users(self, expected_status=200):
+        selector = ("#loadUsers" if self.page.locator("#users").is_visible()
+                    else '#nav button[data-view="users"]')
+        response = self.action(selector, "/api/v1/users", "GET",
+                               expected_status)
+        if expected_status == 200:
+            expect(self.page.locator("#usersStatus")).to_have_text(
+                str(len(response.json()["users"])) + " Benutzer geladen.")
+            expect(self.page.locator("#openCreateUser")).to_be_enabled()
+        else:
+            expect(self.page.locator("#usersStatus")).to_have_text(
+                "Keine Berechtigung.")
+            expect(self.page.locator("#openCreateUser")).to_be_disabled()
+            expect(self.page.locator("#usersList")).to_be_empty()
+        return response
 
 
 class RenameBrowserFlows(BrowserFlows):
@@ -265,6 +284,91 @@ class StatusBrowserFlows(BrowserFlows):
         expect(self.page.locator("#confirmUserStatus")).to_be_disabled()
 
 
+
+class AutoloadBrowserFlows(BrowserFlows):
+    def test_773_01_open_and_manual_refresh(self):
+        self.login()
+        requests = []
+        self.page.on("request", lambda r: requests.append(r.url)
+                     if r.method == "GET" and
+                     r.url.endswith("/api/v1/users") else None)
+        self.nav("users")
+        expect(self.page.locator("#usersList tbody tr")).to_have_count(5)
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "5 Benutzer geladen.")
+        self.assertEqual(len(requests), 1)
+        self.users()
+        self.assertEqual(len(requests), 2)
+
+    def test_773_02_return_loads_current_names(self):
+        self.login()
+        self.users()
+        self.nav("projects")
+        with self.env.connect() as conn:
+            conn.execute("UPDATE ifc_users SET display_name=%s WHERE id=%s",
+                         ("Aktualisierter Testname", self.env.ids["monteur"]))
+        self.nav("users")
+        expect(self.page.locator("#usersList")).to_contain_text(
+            "Aktualisierter Testname")
+
+    def test_773_03_anonymous_sends_no_request(self):
+        requests = []
+        self.page.on("request", lambda r: requests.append(r.url)
+                     if r.url.endswith("/api/v1/users") else None)
+        self.nav("users")
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "Bitte zuerst anmelden.")
+        expect(self.page.locator("#loadUsers")).to_be_disabled()
+        expect(self.page.locator("#usersList")).to_be_empty()
+        self.assertEqual(requests, [])
+
+    def test_773_04_installer_denied_automatically(self):
+        self.login("monteur")
+        self.action('#nav button[data-view="users"]',
+                    "/api/v1/users", "GET", 403)
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "Keine Berechtigung.")
+        expect(self.page.locator("#usersList")).to_be_empty()
+        expect(self.page.locator("#openCreateUser")).to_be_disabled()
+
+    def test_773_05_pending_load_not_duplicated(self):
+        self.login()
+        held = []
+        self.page.route("**/api/v1/users", lambda route: held.append(route))
+        self.nav("users")
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "Benutzer werden geladen ...")
+        expect(self.page.locator("#loadUsers")).to_be_disabled()
+        self.nav("projects")
+        self.nav("users")
+        self.assertEqual(len(held), 1)
+        held[0].fulfill(json={"status": "ok", "users": []})
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "0 Benutzer geladen.")
+        self.assertEqual(len(held), 1)
+
+    def test_773_06_logout_ignores_delayed_response(self):
+        self.login()
+        held = []
+        self.page.route("**/api/v1/users", lambda route: held.append(route))
+        self.nav("users")
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "Benutzer werden geladen ...")
+        self.assertEqual(len(held), 1)
+        self.nav("login")
+        self.action("#signOut", "/api/v1/auth/logout", "POST", 200)
+        expect(self.page.locator("#loginStatus")).to_have_text(
+            "Erfolgreich und serverseitig abgemeldet.")
+        with self.page.expect_response(
+                lambda r: r.url.endswith("/api/v1/users")):
+            held[0].fulfill(json={"status": "ok", "users": []})
+        self.nav("users")
+        expect(self.page.locator("#usersList")).to_be_empty()
+        expect(self.page.locator("#usersStatus")).to_have_text(
+            "Bitte zuerst anmelden.")
+        expect(self.page.locator("#loadUsers")).to_be_disabled()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--database-ready', action='store_true')
@@ -303,6 +407,10 @@ def main():
                 tests = []
                 for case, names in (
                     (BrowserFlows, original),
+                    (AutoloadBrowserFlows, [
+                        n for n in unittest.defaultTestLoader.getTestCaseNames(
+                            AutoloadBrowserFlows) if n.startswith("test_773_")]),
+
                     (RenameBrowserFlows, new),
                     (StatusBrowserFlows, unittest.defaultTestLoader.getTestCaseNames(
                         StatusBrowserFlows) and [
@@ -320,7 +428,7 @@ def main():
                     result = unittest.TextTestRunner(stream=output, verbosity=2).run(
                         unittest.TestSuite(tests))
                 print((REPORT / 'tests.txt').read_text(), flush=True)
-                if (result.wasSuccessful() and result.testsRun == 64
+                if (result.wasSuccessful() and result.testsRun == 76
                         and not result.skipped and not result.expectedFailures):
                     code = 0
             finally:
@@ -341,9 +449,9 @@ def main():
                 errors.append('Could not stop own container: ' + container_id)
                 code = 1
         summary = {
-            'version': 'V7.7', 'status': 'PASS' if code == 0 else 'FAIL',
-            'expected': 64, 'run': result.testsRun if result else 0,
-            'original_tests': 34, 'new_rename_tests': 24, 'new_status_tests': 6,
+            'version': 'V7.7.3', 'status': 'PASS' if code == 0 else 'FAIL',
+            'expected': 76, 'run': result.testsRun if result else 0,
+            'original_tests': 34, 'new_rename_tests': 24, 'new_status_tests': 6, 'new_autoload_tests': 12,
             'failures': len(result.failures) if result else 0,
             'errors': len(result.errors) if result else 0,
             'skipped': len(result.skipped) if result else 0,
@@ -358,9 +466,9 @@ def main():
         print(json.dumps(summary, ensure_ascii=False), flush=True)
         if os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
-                output.write('## V7.7 browser tests\n\n' + summary['status'] + ': '
-                             + str(summary['run']) + '/64 executed.\n\n'
-                             '34 original tests and 24 rename tests.\n')
+                output.write('## V7.7.3 browser tests\n\n' + summary['status'] + ': '
+                             + str(summary['run']) + '/76 executed.\n\n'
+                             '34 original, 24 rename, 6 status and 12 autoload tests.\n')
     return code
 
 
