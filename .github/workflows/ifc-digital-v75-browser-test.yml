@@ -1,4 +1,4 @@
-name: IFC Digital V7.7 - API, Datenbank und Browser
+name: IFC Digital V7.8 - API, Datenbank und Browser
 
 'on':
   push:
@@ -41,16 +41,18 @@ jobs:
         run: python -B -m unittest -v sprint342.server_staging_v76_test
       - name: Run 8 V7.7 HTTP contract tests
         run: python -B -m sprint342.server_staging_v77_test
+      - name: Run 10 V7.8 HTTP contract tests
+        run: python -B -m sprint342.server_staging_v78_test
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
-      - name: Run real browser tests against fictional local data
-        run: python -B -m sprint342.browser_v77 --database-ready
+      - name: Run 100 V7.8 browser checks against fictional local data
+        run: python -B -m sprint342.browser_v78 --database-ready
       - name: Upload browser test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: ifc-browser-v77-report
-          path: browser-results-v75/
+          name: ifc-browser-v78-report
+          path: browser-results-v78/
           if-no-files-found: warn
           retention-days: 7
 
@@ -117,3 +119,67 @@ jobs:
         run: python -m pip install -r sprint342/browser_requirements_v75.txt
       - name: Run 6 real HTTP and PostgreSQL tests
         run: python -B -m sprint342.server_staging_v77_db_test --database-ready
+
+  invitation-service-db-tests:
+    name: V7.8 - 9 Invitation Service Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 9 invitation service database tests
+        run: python -B -m sprint342.user_invitations_v78_db_test --database-ready
+
+  invitation-http-db-tests:
+    name: V7.8 - 6 Invitation HTTP PostgreSQL Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 6 real HTTP and PostgreSQL tests
+        run: python -B -m sprint342.server_staging_v78_db_test --database-ready
