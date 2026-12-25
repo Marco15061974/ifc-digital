@@ -1,4 +1,4 @@
-"""V7.9.4: 76 regression checks and 24 invitation browser checks."""
+"""V7.9.5: 76 regression checks and 24 invitation browser checks."""
 
 import argparse
 import json
@@ -413,8 +413,8 @@ def main():
             name for name in unittest.defaultTestLoader.getTestCaseNames(
                 AssignmentBrowserFlows) if name.startswith("test_79_")
         ]
-        if len(assignment_names) != 8:
-            raise RuntimeError("Expected eight assignment browser scenarios")
+        if len(assignment_names) != 10:
+            raise RuntimeError("Expected ten assignment browser scenarios")
 
         invitation_names = [
             name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -456,7 +456,7 @@ def main():
                     result = unittest.TextTestRunner(stream=output, verbosity=2).run(
                         unittest.TestSuite(tests))
                 print((REPORT / 'tests.txt').read_text(), flush=True)
-                if (result.wasSuccessful() and result.testsRun == 116
+                if (result.wasSuccessful() and result.testsRun == 120
                         and not result.skipped and not result.expectedFailures):
                     code = 0
             finally:
@@ -477,9 +477,9 @@ def main():
                 errors.append('Could not stop own container: ' + container_id)
                 code = 1
         summary = {
-            'version': 'V7.9.4', 'status': 'PASS' if code == 0 else 'FAIL',
-            'expected': 116, 'run': result.testsRun if result else 0,
-            'original_tests': 34, 'new_rename_tests': 24, 'new_status_tests': 6, 'new_autoload_tests': 12, 'new_invitation_tests': 24, 'new_assignment_tests': 16,
+            'version': 'V7.9.5', 'status': 'PASS' if code == 0 else 'FAIL',
+            'expected': 120, 'run': result.testsRun if result else 0,
+            'original_tests': 34, 'new_rename_tests': 24, 'new_status_tests': 6, 'new_autoload_tests': 12, 'new_invitation_tests': 24, 'new_assignment_tests': 20,
             'failures': len(result.failures) if result else 0,
             'errors': len(result.errors) if result else 0,
             'skipped': len(result.skipped) if result else 0,
@@ -494,9 +494,9 @@ def main():
         print(json.dumps(summary, ensure_ascii=False), flush=True)
         if os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
-                output.write('## V7.9.4 browser tests\n\n' + summary['status'] + ': '
-                             + str(summary['run']) + '/116 executed.\n\n'
-                             '100 previous checks and 16 assignment checks.\n')
+                output.write('## V7.9.5 browser tests\n\n' + summary['status'] + ': '
+                             + str(summary['run']) + '/120 executed.\n\n'
+                             '100 previous checks and 20 assignment checks.\n')
     return code
 
 

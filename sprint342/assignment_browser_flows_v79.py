@@ -252,3 +252,76 @@ class AssignmentBrowserFlows(LegacyBrowserFlows):
         expect(self.page.locator("#assignmentSummary")).to_be_empty()
         expect(self.page.locator("#assignmentUser")).to_be_disabled()
         self.assertEqual(self.assignment_state(), before)
+
+    def enable_installer_test_profile(self):
+        from sprint342.installer_profile_v795 import (
+            configure_installer_profile,
+        )
+        with self.env.connect() as conn:
+            before = set(conn.execute(
+                "SELECT role_id,permission_id FROM ifc_role_permissions"
+            ).fetchall())
+
+        def restore():
+            with self.env.connect() as conn:
+                after = set(conn.execute(
+                    "SELECT role_id,permission_id FROM ifc_role_permissions"
+                ).fetchall())
+                for pair in after - before:
+                    conn.execute(
+                        "DELETE FROM ifc_role_permissions "
+                        "WHERE role_id=%s AND permission_id=%s", pair
+                    )
+
+        self.addCleanup(restore)
+        configure_installer_profile(self.env)
+
+    def check_measurement_write(self, project, expected):
+        self.nav("projects")
+        self.page.locator("#projectSelect").select_option(project)
+        self.page.locator("#permissionSelect").select_option(
+            "measurements.write"
+        )
+        with self.page.expect_response(
+            lambda response: "/api/v1/project-permissions/check?"
+            in response.url and response.request.method == "GET"
+        ) as pending:
+            self.press("#checkAccess")
+        self.assertEqual(pending.value.status, expected)
+        expect(self.page.locator("#permissionStatus")).to_contain_text(
+            "Server bestätigt Zugriff (200)" if expected == 200
+            else "Zugriff vom Server verweigert (403)"
+        )
+
+    def test_79_09_installer_edits_only_assigned_project(self):
+        self.enable_installer_test_profile()
+        self.ready_assignments()
+        expect(
+            self.page.locator("#assignmentRolePermissions")
+        ).to_contain_text("measurements.write")
+        self.nav("login")
+        self.action("#signOut", "/api/v1/auth/logout", "POST", 200)
+        self.login("monteur")
+        self.check_measurement_write("PRJ-DEMO-001", 200)
+        self.check_measurement_write("PRJ-DEMO-002", 403)
+
+    def test_79_10_viewer_cannot_edit_measurements(self):
+        self.enable_installer_test_profile()
+        self.ready_assignments()
+        self.page.locator("#assignmentProject").select_option(
+            "PRJ-DEMO-001"
+        )
+        self.page.locator("#assignmentProjectRole").select_option(
+            "viewer"
+        )
+        self.action(
+            "#saveAssignmentProject",
+            "/api/v1/users/assignments/project", "POST", 200
+        )
+        expect(self.page.locator("#assignmentStatus")).to_contain_text(
+            "Der betroffene Benutzer muss sich neu anmelden."
+        )
+        self.nav("login")
+        self.action("#signOut", "/api/v1/auth/logout", "POST", 200)
+        self.login("monteur")
+        self.check_measurement_write("PRJ-DEMO-001", 403)

@@ -1,4 +1,4 @@
-"""Private V7.9.4 UI preview with a disposable fictional database."""
+"""Private V7.9.5 UI preview with a disposable fictional database."""
 
 import argparse
 import json
@@ -22,7 +22,7 @@ PASSWORD = 'IFC-V79-Testkonto!'
 
 def stop_preview():
     if not STATE.exists():
-        print('Keine V7.9.4-Vorschau vermerkt.')
+        print('Keine V7.9.5-Vorschau vermerkt.')
         return 0
     pid = json.loads(STATE.read_text())['pid']
     from pathlib import Path
@@ -32,9 +32,9 @@ def stop_preview():
         print('Vorschau bereits beendet.')
         return 0
     if b'sprint342.preview_v79' not in command.read_bytes().split(b'\0'):
-        raise RuntimeError('PID gehört nicht zur V7.9.4-Vorschau')
+        raise RuntimeError('PID gehört nicht zur V7.9.5-Vorschau')
     os.kill(pid, signal.SIGINT)
-    print('V7.9.4-Vorschau wird beendet und ihre Testdatenbank entfernt.')
+    print('V7.9.5-Vorschau wird beendet und ihre Testdatenbank entfernt.')
     return 0
 
 
@@ -79,6 +79,8 @@ def main():
         env.httpd.daemon_threads = True
         env.thread = threading.Thread(target=env.httpd.serve_forever, daemon=True)
         env.thread.start()
+        from sprint342.installer_profile_v795 import configure_installer_profile
+        configure_installer_profile(env)
         env.seed()
         from auth import hash_password
         with env.connect() as conn:
@@ -88,7 +90,7 @@ def main():
         with STATE.open('x', encoding='utf-8') as output:
             json.dump({'pid': os.getpid()}, output)
         recorded = True
-        print('V7.9.4-Vorschau bereit: http://127.0.0.1:8080/premium', flush=True)
+        print('V7.9.5-Vorschau bereit: http://127.0.0.1:8080/premium', flush=True)
         print('Fiktiver Admin: admin-browser@ifc.example', flush=True)
         print('Fiktiver Monteur: monteur-browser@ifc.example', flush=True)
         print('Testpasswort: ' + PASSWORD, flush=True)
@@ -98,7 +100,7 @@ def main():
         while env.thread.is_alive():
             env.thread.join(timeout=1)
     except KeyboardInterrupt:
-        print('V7.9.4-Vorschau wird beendet.', flush=True)
+        print('V7.9.5-Vorschau wird beendet.', flush=True)
     except Exception as exc:
         print(type(exc).__name__ + ': ' + str(exc), flush=True)
         code = 1
