@@ -1,4 +1,4 @@
-name: IFC Digital V7.8 - API, Datenbank und Browser
+name: IFC Digital V7.9.5 - API, Datenbank und Browser
 
 'on':
   push:
@@ -43,16 +43,18 @@ jobs:
         run: python -B -m sprint342.server_staging_v77_test
       - name: Run 10 V7.8 HTTP contract tests
         run: python -B -m sprint342.server_staging_v78_test
+      - name: Run 12 V7.9 HTTP contract tests
+        run: python -B -m sprint342.server_staging_v79_test
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
-      - name: Run 100 V7.8 browser checks against fictional local data
-        run: python -B -m sprint342.browser_v78 --database-ready
+      - name: Run 120 V7.9.5 browser checks against fictional local data
+        run: python -B -m sprint342.browser_v79 --database-ready
       - name: Upload browser test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: ifc-browser-v78-report
-          path: browser-results-v78/
+          name: ifc-browser-v79-report
+          path: browser-results-v79/
           if-no-files-found: warn
           retention-days: 7
 
@@ -183,3 +185,99 @@ jobs:
         run: python -m pip install -r sprint342/browser_requirements_v75.txt
       - name: Run 6 real HTTP and PostgreSQL tests
         run: python -B -m sprint342.server_staging_v78_db_test --database-ready
+
+  assignment-service-db-tests:
+    name: V7.9 - 12 Assignment Service Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 12 assignment service database tests
+        run: python -B -m sprint342.user_assignments_v79_db_test --database-ready
+
+  assignment-http-db-tests:
+    name: V7.9 - 6 Assignment HTTP PostgreSQL Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 6 assignment HTTP database tests
+        run: python -B -m sprint342.server_staging_v79_db_test --database-ready
+
+  installer-profile-db-tests:
+    name: V7.9.5 - 4 Installer Profile Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ifc_browser
+          POSTGRES_PASSWORD: ifc_browser_test_only
+          POSTGRES_DB: ifc_browser_test
+        ports:
+          - '127.0.0.1:55433:5432'
+        options: >-
+          --health-cmd "pg_isready -U ifc_browser -d ifc_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Python 3.14.2
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.2'
+      - name: Install test dependencies
+        run: python -m pip install -r sprint342/browser_requirements_v75.txt
+      - name: Run 4 installer profile database tests
+        run: python -B -m sprint342.installer_profile_v795_db_test --database-ready
