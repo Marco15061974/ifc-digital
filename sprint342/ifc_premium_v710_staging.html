@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.5 – Test</title>
+<title>IFC Digital Premium V7.10.6 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.5 · Staging</b>
+<b>IFC Digital Premium V7.10.6 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -292,7 +292,9 @@ Drucken / PDF speichern
 </div>
 <div class="field">
 <label for="measurementLocation">Bereich / Fassade / Raum · optional</label>
-<input id="measurementLocation" type="text" maxlength="240">
+<input id="measurementLocation" type="text" maxlength="240"
+list="measurementLocations">
+<datalist id="measurementLocations"></datalist>
 </div>
 <div class="field">
 <label for="measurementWidth">Breite · mm</label>
@@ -635,7 +637,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.5 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.6 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2290,6 +2292,7 @@ function clearMeasurements(){
     $('measurementForm').classList.add('hidden');
     $('measurementList').replaceChildren();
     $('measurementSummary').replaceChildren();
+    $('measurementLocations').replaceChildren();
     $('measurementPrint').replaceChildren();
     $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
@@ -2350,6 +2353,16 @@ $('projectSelect').addEventListener('change',clearMeasurements);
 
 
 function renderMeasurements(){
+    const locations = $('measurementLocations');
+    locations.replaceChildren();
+    const names = [...new Set(
+        measurementRows.map(row=>row.location_label).filter(Boolean)
+    )].sort((a,b)=>a.localeCompare(b,'de'));
+    for(const name of names){
+        const option = document.createElement('option');
+        option.value = name;
+        locations.append(option);
+    }
     renderMeasurementSummary();
     const container = $('measurementList');
     container.replaceChildren();
@@ -2389,6 +2402,7 @@ function renderMeasurements(){
         group.className = 'actions';
         for(const [label,action] of [
             ['Korrigieren',()=>openMeasurement(row)],
+            ['Duplizieren',()=>duplicateMeasurement(row)],
             ['Historie',()=>loadMeasurementHistory(row)]
         ]){
             const button = document.createElement('button');
@@ -2812,6 +2826,28 @@ $('printMeasurements').addEventListener('click',()=>{
 });
 
 window.addEventListener('beforeprint',buildMeasurementPrint);
+
+
+function duplicateMeasurement(row){
+    if(measurementBusy || !measurementLoaded || !validSession())return;
+    if(!measurementRows.some(item=>item.id === row.id))return;
+    openMeasurement();
+    const fields = {
+        measurementLocation:row.location_label,
+        measurementWidth:row.width_mm,
+        measurementHeight:row.height_mm,
+        measurementQuantity:row.quantity
+    };
+    for(const [id,value] of Object.entries(fields))$(id).value = value;
+    $('measurementRef').value = '';
+    $('measurementReason').value = '';
+    $('measurementHeading').textContent =
+        'Neue Position nach Vorlage '+row.window_ref;
+    status('measurementStatus',
+        'Vorlage übernommen. Bitte eine neue Elementnummer und '+
+        'einen Erfassungsgrund eingeben. Noch nicht gespeichert.');
+    $('measurementRef').focus();
+}
 
 </script>
 

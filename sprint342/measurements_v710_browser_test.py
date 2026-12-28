@@ -203,6 +203,68 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_05_duplicate_creates_independent_position(self):
+        from sprint342.measurements_v710_db_test import PROJECT
+        self.enter_measurement()
+        before = self.measurements.list_measurements(self.token, PROJECT)
+        original = before[0]
+        original_history = self.measurements.history(
+            self.token, PROJECT, original["id"]
+        )
+
+        self.assertEqual(self.page.locator(
+            "#measurementLocations option"
+        ).evaluate_all("(items)=>items.map(item=>item.value)"),
+            ["Fassade Nord"])
+
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Duplizieren", exact=True
+        ).click()
+        expect(self.page.locator("#measurementRef")).to_have_value("")
+        expect(self.page.locator("#measurementReason")).to_have_value("")
+        expect(self.page.locator("#measurementLocation")).to_have_value(
+            "Fassade Nord"
+        )
+        expect(self.page.locator("#measurementWidth")).to_have_value("1200")
+        expect(self.page.locator("#measurementHeight")).to_have_value("1500")
+        expect(self.page.locator("#measurementQuantity")).to_have_value("2")
+        self.assertEqual(
+            self.measurements.list_measurements(self.token, PROJECT), before
+        )
+
+        self.page.locator("#measurementRef").fill("TABLET-002")
+        self.page.locator("#measurementReason").fill(
+            "Weiteres Fenster nach Vorlage erfasst"
+        )
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementTotals")).to_have_text(
+            "2 Positionen · 4 Elemente · 7,20 m² Glasfläche"
+        )
+
+        rows = self.measurements.list_measurements(self.token, PROJECT)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            next(row for row in rows if row["id"] == original["id"]),
+            original
+        )
+        copied = next(row for row in rows if row["id"] != original["id"])
+        self.assertEqual(copied["window_ref"], "TABLET-002")
+        self.assertEqual(copied["version"], 1)
+        history = self.measurements.history(
+            self.token, PROJECT, copied["id"]
+        )
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["action"], "created")
+        self.assertEqual(self.measurements.history(
+            self.token, PROJECT, original["id"]
+        ), original_history)
+
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(self.page.locator("#measurementLocations option")).to_have_count(0)
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -210,18 +272,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 4:
-        raise RuntimeError("Expected four tablet browser tests")
+    if len(names) != 5:
+        raise RuntimeError("Expected five tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 4
+        result.wasSuccessful() and result.testsRun == 5
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.5 Tablet-Browsertests: " +
-          ("PASS (4/4)" if success else "FAIL"))
+    print("V7.10.6 Tablet-Browsertests: " +
+          ("PASS (5/5)" if success else "FAIL"))
     return 0 if success else 1
 
 
