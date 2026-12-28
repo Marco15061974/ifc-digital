@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.3 – Test</title>
+<title>IFC Digital Premium V7.10.4 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -190,7 +190,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.3 · Staging</b>
+<b>IFC Digital Premium V7.10.4 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -249,6 +249,7 @@ Neues Aufmaß
 
 <div id="measurementStatus" class="status" role="status"
 aria-live="polite">Bitte zuerst anmelden und Aufmaße laden.</div>
+<div id="measurementSummary" class="hidden"></div>
 <div id="measurementList"></div>
 
 <form id="measurementForm" class="hidden" style="margin-top:20px">
@@ -603,7 +604,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.3 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.4 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2252,6 +2253,8 @@ function clearMeasurements(){
     $('measurementForm').reset();
     $('measurementForm').classList.add('hidden');
     $('measurementList').replaceChildren();
+    $('measurementSummary').replaceChildren();
+    $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
     $('measurementHistory').classList.add('hidden');
     status('measurementStatus',
@@ -2310,6 +2313,7 @@ $('projectSelect').addEventListener('change',clearMeasurements);
 
 
 function renderMeasurements(){
+    renderMeasurementSummary();
     const container = $('measurementList');
     container.replaceChildren();
     if(measurementRows.length === 0){
@@ -2337,7 +2341,7 @@ function renderMeasurements(){
         for(const value of [
             row.window_ref,row.location_label,
             row.width_mm+' × '+row.height_mm,
-            row.quantity,row.area_m2,row.version
+            row.quantity,measurementAreaLabel(measurementSquareMillimetres(row)),row.version
         ]){
             const cell = document.createElement('td');
             cell.textContent = String(value);
@@ -2602,6 +2606,84 @@ async function loadMeasurementHistory(row){
 }
 
 updateMeasurementButtons();
+
+
+function measurementSquareMillimetres(row){
+    return BigInt(row.width_mm) * BigInt(row.height_mm) *
+        BigInt(row.quantity);
+}
+
+function measurementAreaLabel(squareMillimetres){
+    const whole = squareMillimetres / 1000000n;
+    let fraction = (squareMillimetres % 1000000n)
+        .toString().padStart(6,'0').replace(/0+$/,'');
+    fraction = fraction.padEnd(2,'0');
+    return whole.toLocaleString('de-DE')+','+fraction;
+}
+
+function renderMeasurementSummary(){
+    const container = $('measurementSummary');
+    container.replaceChildren();
+    let quantity = 0n;
+    let area = 0n;
+    const groups = new Map();
+
+    for(const row of measurementRows){
+        const rowArea = measurementSquareMillimetres(row);
+        const rowQuantity = BigInt(row.quantity);
+        area += rowArea;
+        quantity += rowQuantity;
+        const key = row.location_label;
+        if(!groups.has(key)){
+            groups.set(key,{positions:0,quantity:0n,area:0n});
+        }
+        const group = groups.get(key);
+        group.positions++;
+        group.quantity += rowQuantity;
+        group.area += rowArea;
+    }
+
+    const totals = document.createElement('p');
+    totals.id = 'measurementTotals';
+    totals.textContent =
+        measurementRows.length.toLocaleString('de-DE')+' Positionen · '+
+        quantity.toLocaleString('de-DE')+' Elemente · '+
+        measurementAreaLabel(area)+' m² Glasfläche';
+    container.append(totals);
+
+    if(groups.size){
+        const table = document.createElement('table');
+        const head = document.createElement('thead');
+        const heading = document.createElement('tr');
+        for(const label of ['Bereich','Positionen','Elemente','Glasfläche · m²']){
+            const cell = document.createElement('th');
+            cell.textContent = label;
+            heading.append(cell);
+        }
+        head.append(heading);
+        table.append(head);
+        const body = document.createElement('tbody');
+        for(const [name,group] of [...groups].sort(
+            (a,b)=>a[0].localeCompare(b[0],'de')
+        )){
+            const line = document.createElement('tr');
+            for(const value of [
+                name || 'Ohne Bereich',
+                group.positions.toLocaleString('de-DE'),
+                group.quantity.toLocaleString('de-DE'),
+                measurementAreaLabel(group.area)
+            ]){
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                line.append(cell);
+            }
+            body.append(line);
+        }
+        table.append(body);
+        container.append(table);
+    }
+    container.classList.remove('hidden');
+}
 
 </script>
 </body>

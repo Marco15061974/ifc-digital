@@ -114,6 +114,55 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_03_project_and_area_totals(self):
+        self.enter_measurement()
+        from sprint342.measurements_v710_db_test import PROJECT
+
+        for reference, location, width, height, quantity in (
+            ("SUM-002", "Fassade Nord", 500, 400, 2),
+            ("SUM-003", "Fassade West", 1000, 1000, 1),
+        ):
+            self.measurements.create(
+                self.token, PROJECT, reference, location,
+                width, height, quantity, "Weitere Testposition"
+            )
+
+        self.page.locator("#loadMeasurements").click()
+        totals = self.page.locator("#measurementTotals")
+        expect(totals).to_have_text(
+            "3 Positionen · 5 Elemente · 5,00 m² Glasfläche"
+        )
+        summary = self.page.locator("#measurementSummary")
+        north = summary.get_by_role("row").filter(has_text="Fassade Nord")
+        west = summary.get_by_role("row").filter(has_text="Fassade West")
+        expect(north.locator("td")).to_have_text(
+            ["Fassade Nord", "2", "4", "4,00"]
+        )
+        expect(west.locator("td")).to_have_text(
+            ["Fassade West", "1", "1", "1,00"]
+        )
+
+        self.page.locator("#measurementList").get_by_role("row").filter(
+            has_text="TABLET-001"
+        ).get_by_role("button", name="Korrigieren", exact=True).click()
+        self.page.locator("#measurementWidth").fill("1250")
+        self.page.locator("#measurementReason").fill(
+            "Breite fuer Summenpruefung korrigiert"
+        )
+        self.page.locator("#saveMeasurement").click()
+        expect(totals).to_have_text(
+            "3 Positionen · 5 Elemente · 5,15 m² Glasfläche"
+        )
+        expect(north.locator("td")).to_have_text(
+            ["Fassade Nord", "2", "4", "4,15"]
+        )
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(summary).to_be_hidden()
+        expect(summary).to_be_empty()
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -121,18 +170,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 2:
-        raise RuntimeError("Expected two tablet browser tests")
+    if len(names) != 3:
+        raise RuntimeError("Expected three tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 2
+        result.wasSuccessful() and result.testsRun == 3
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.3 Tablet-Browsertests: " +
-          ("PASS (2/2)" if success else "FAIL"))
+    print("V7.10.4 Tablet-Browsertests: " +
+          ("PASS (3/3)" if success else "FAIL"))
     return 0 if success else 1
 
 
