@@ -1,0 +1,140 @@
+
+"""Tablet browser checks against the real measurement API."""
+import unittest
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+from sprint342.measurements_v710_http_db_test import MeasurementHttpTests
+from sprint342.user_invitations_v78_db_test import PASSWORD
+
+
+class MeasurementBrowserTests(MeasurementHttpTests):
+    def setUp(self):
+        super().setUp()
+        from sprint342 import server_staging_v74 as v74
+        v74.v4.UI_FILE = (
+            Path(__file__).resolve().parent
+            / "ifc_premium_v710_staging.html"
+        )
+        v74.v4.load_ui()
+        self.playwright = sync_playwright().start()
+        self.addCleanup(self.playwright.stop)
+        self.browser = self.playwright.chromium.launch(headless=True)
+        self.addCleanup(self.browser.close)
+        self.context = self.browser.new_context(
+            viewport={"width": 1280, "height": 800},
+            has_touch=True,
+        )
+        self.addCleanup(self.context.close)
+        self.page = self.context.new_page()
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        self.page.goto(
+            "http://127.0.0.1:" + str(self.httpd.server_port) + "/premium"
+        )
+        self.page.locator("#email").fill("einladung@ifc.example")
+        self.page.locator("#password").fill(PASSWORD)
+        self.page.locator("#signIn").click()
+        expect(self.page.locator("#loginStatus")).to_contain_text(
+            "Staging-Anmeldung erfolgreich"
+        )
+        self.page.locator('[data-view="projects"]').click()
+        self.page.locator("#loadMeasurements").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaße geladen"
+        )
+
+    def enter_measurement(self):
+        self.page.locator("#newMeasurement").click()
+        for field, value in {
+            "measurementRef": "TABLET-001",
+            "measurementLocation": "Fassade Nord",
+            "measurementWidth": "1200",
+            "measurementHeight": "1500",
+            "measurementQuantity": "2",
+            "measurementReason": "Erfassung beim Ortstermin",
+        }.items():
+            self.page.locator("#" + field).fill(value)
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaß gespeichert"
+        )
+
+    def test_browser_01_create_correct_and_show_history(self):
+        self.enter_measurement()
+        expect(self.page.locator("#measurementList")).to_contain_text(
+            "TABLET-001"
+        )
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Korrigieren", exact=True
+        ).click()
+        self.page.locator("#measurementWidth").fill("1250")
+        self.page.locator("#measurementReason").fill(
+            "Breite bei Montage nachgemessen"
+        )
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaß gespeichert"
+        )
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Historie", exact=True
+        ).click()
+        expect(self.page.locator("#measurementHistory")).to_be_visible()
+        history = self.page.locator("#measurementHistoryList")
+        expect(history).to_contain_text("Version 2")
+        expect(history).to_contain_text("1200 × 1500")
+        expect(history).to_contain_text("1250 × 1500")
+        expect(history).to_contain_text("Breite bei Montage nachgemessen")
+        self.assertEqual(self.page_errors, [])
+
+    def test_browser_02_project_change_and_logout_clear_data(self):
+        self.enter_measurement()
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(self.page.locator("#measurementList")).to_be_empty()
+        expect(self.page.locator("#measurementForm")).to_be_hidden()
+        self.page.locator("#loadMeasurements").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Keine Berechtigung"
+        )
+        expect(self.page.locator("#newMeasurement")).to_be_disabled()
+
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-001")
+        self.page.locator("#loadMeasurements").click()
+        expect(self.page.locator("#measurementList")).to_contain_text(
+            "TABLET-001"
+        )
+        self.page.locator('[data-view="login"]').click()
+        self.page.locator("#signOut").click()
+        expect(self.page.locator("#loginStatus")).to_contain_text(
+            "Erfolgreich und serverseitig abgemeldet"
+        )
+        expect(self.page.locator("#measurementList")).to_be_empty()
+        expect(self.page.locator("#measurementHistory")).to_be_hidden()
+        expect(self.page.locator("#loadMeasurements")).to_be_disabled()
+        self.assertEqual(self.page_errors, [])
+
+
+def main():
+    names = [
+        name for name in unittest.defaultTestLoader.getTestCaseNames(
+            MeasurementBrowserTests
+        )
+        if name.startswith("test_browser_")
+    ]
+    if len(names) != 2:
+        raise RuntimeError("Expected two tablet browser tests")
+    suite = unittest.TestSuite(
+        MeasurementBrowserTests(name) for name in names
+    )
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    success = (
+        result.wasSuccessful() and result.testsRun == 2
+        and not result.skipped and not result.expectedFailures
+    )
+    print("V7.10.3 Tablet-Browsertests: " +
+          ("PASS (2/2)" if success else "FAIL"))
+    return 0 if success else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
