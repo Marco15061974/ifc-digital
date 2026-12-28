@@ -54,15 +54,16 @@ def configure_application():
         "IFC_V69_LOCAL_TEST_ONLY": "1",
         "IFC_V78_INVITATIONS_TEST_ONLY": "1",
         "IFC_V79_ASSIGNMENTS_TEST_ONLY": "1",
+        "IFC_V710_MEASUREMENTS_TEST_ONLY": "1",
         "IFC_SESSION_SECRET_HEX": secrets.token_hex(32),
     })
-    from sprint342 import server_staging_v79 as api
+    from sprint342 import server_staging_v710 as api
     from sprint342 import server_staging_v74 as ui
     if api.v69.server.DATABASE_URL != DATABASE:
         raise RuntimeError("Application database mismatch")
     if api.v69.server.LEGACY_ENABLED:
         raise RuntimeError("Legacy authentication must be disabled")
-    ui.v4.UI_FILE = ROOT / "sprint342/ifc_premium_v79_staging.html"
+    ui.v4.UI_FILE = ROOT / "sprint342/ifc_premium_v710_staging.html"
     ui.v4.load_ui()
     api.v69.configure_authentication()
     return api.Handler
@@ -232,6 +233,52 @@ def initialize_database():
     return True
 
 
+
+def upgrade_measurements():
+    migration = (
+        ROOT / "database/migrations/007_measurements_v710.sql"
+    ).read_text()
+    if migration.count("BEGIN;") != 1 or migration.count("COMMIT;") != 1:
+        raise RuntimeError("Unexpected measurement migration boundaries")
+    migration = migration.replace("BEGIN;", "", 1)
+    migration = migration.replace("COMMIT;", "", 1)
+
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(79655434)")
+        marker = conn.execute(
+            "SELECT version FROM ifc_manual_preview_metadata"
+        ).fetchall()
+        if marker != [(1,)]:
+            raise RuntimeError("Unknown manual preview schema")
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ifc_manual_preview_features("
+            "feature TEXT PRIMARY KEY,"
+            "applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp())"
+        )
+        applied = conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='measurements_v710'"
+        ).fetchone()
+        tables = conn.execute(
+            "SELECT to_regclass('public.ifc_measurements'),"
+            "to_regclass('public.ifc_measurement_history')"
+        ).fetchone()
+        if applied is not None:
+            if any(table is None for table in tables):
+                raise RuntimeError("Measurement schema incomplete")
+            return False
+        if any(table is not None for table in tables):
+            raise RuntimeError("Unmarked measurement schema; review required")
+
+        conn.execute(migration)
+        conn.execute(
+            "INSERT INTO ifc_manual_preview_features(feature) "
+            "VALUES('measurements_v710')"
+        )
+    return True
+
+
 def preview_process():
     state = STATE_DIR / "process.json"
     if not state.exists():
@@ -273,6 +320,7 @@ def serve_preview():
             probe.bind(("127.0.0.1", 8080))
         ensure_database()
         fresh = initialize_database()
+        upgrade_measurements()
         handler = configure_application()
         server = ThreadingHTTPServer(("127.0.0.1", 8080), handler)
         server.daemon_threads = True
@@ -282,7 +330,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.9.6-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.10.3-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)
