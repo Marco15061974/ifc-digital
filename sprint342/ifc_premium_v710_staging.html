@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.4 – Test</title>
+<title>IFC Digital Premium V7.10.5 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -159,6 +159,32 @@ main{padding:15px}
 .kpi{padding:12px}
 .kpi strong{font-size:23px}
 }
+
+#measurementPrint{display:none}
+@page{size:A4 landscape;margin:12mm}
+@media print{
+    :root{color:#111;background:white;color-scheme:light}
+    body{margin:0;background:white;color:#111}
+    body>*{display:none!important}
+    body>#measurementPrint{display:block!important}
+    #measurementPrint{font:10pt Arial,sans-serif}
+    #measurementPrint h1{font-size:20pt;margin:0 0 5mm}
+    #measurementPrint h2{font-size:13pt;margin:6mm 0 3mm}
+    #measurementPrint p{margin:2mm 0}
+    #measurementPrint table{
+        width:100%;border-collapse:collapse;font-size:9pt;
+        margin:3mm 0 6mm;
+    }
+    #measurementPrint th,#measurementPrint td{
+        border:1px solid #999;padding:2mm;
+        color:#111;overflow-wrap:anywhere;vertical-align:top;
+    }
+    #measurementPrint th{background:#eee}
+    #measurementPrint thead{display:table-header-group}
+    #measurementPrint tr{break-inside:avoid}
+    #measurementPrint .print-note{font-size:9pt;color:#444}
+}
+
 </style>
 </head>
 <body>
@@ -190,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.4 · Staging</b>
+<b>IFC Digital Premium V7.10.5 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -249,6 +275,11 @@ Neues Aufmaß
 
 <div id="measurementStatus" class="status" role="status"
 aria-live="polite">Bitte zuerst anmelden und Aufmaße laden.</div>
+<div class="actions" style="margin:12px 0">
+<button id="printMeasurements" class="secondary" type="button" disabled>
+Drucken / PDF speichern
+</button>
+</div>
 <div id="measurementSummary" class="hidden"></div>
 <div id="measurementList"></div>
 
@@ -604,10 +635,11 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.4 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.5 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
+<section id="measurementPrint" aria-label="Aufmaß-Druckansicht"></section>
 <script>
 'use strict';
 
@@ -636,6 +668,7 @@ let measurementBusy = false;
 let measurementRows = [];
 let measurementEditing = null;
 let measurementLoaded = false;
+let measurementLoadedAt = null;
 
 let assignmentBusy = false;
 let assignmentRevision = 0;
@@ -2233,6 +2266,8 @@ updateAssignmentButtons();
 function updateMeasurementButtons(){
     const ready = trustedOrigin && !!token && !busy && !measurementBusy;
     $('loadMeasurements').disabled = !ready;
+    $('printMeasurements').disabled =
+        !ready || !measurementLoaded || measurementRows.length === 0;
     $('newMeasurement').disabled = !ready || !measurementLoaded;
     $('saveMeasurement').disabled = !ready || !measurementLoaded;
     $('projectSelect').disabled = measurementBusy;
@@ -2248,12 +2283,14 @@ function clearMeasurements(){
     measurementRevision++;
     measurementBusy = false;
     measurementLoaded = false;
+    measurementLoadedAt = null;
     measurementRows = [];
     measurementEditing = null;
     $('measurementForm').reset();
     $('measurementForm').classList.add('hidden');
     $('measurementList').replaceChildren();
     $('measurementSummary').replaceChildren();
+    $('measurementPrint').replaceChildren();
     $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
     $('measurementHistory').classList.add('hidden');
@@ -2413,6 +2450,7 @@ async function loadMeasurements(){
         }
         measurementRows = data.measurements;
         measurementLoaded = true;
+        measurementLoadedAt = new Date();
         renderMeasurements();
         status('measurementStatus',
             measurementRows.length+' Aufmaße geladen.','ok');
@@ -2685,6 +2723,97 @@ function renderMeasurementSummary(){
     container.classList.remove('hidden');
 }
 
+
+function buildMeasurementPrint(){
+    const output = $('measurementPrint');
+    output.replaceChildren();
+    if(!trustedOrigin || !validSession() || measurementBusy ||
+       !measurementLoaded || !measurementRows.length ||
+       $('projects').classList.contains('hidden'))return false;
+
+    const project = projects.find(
+        item=>item.id === $('projectSelect').value
+    );
+    if(!project)return false;
+
+    const addText = (tag,text)=>{
+        const element = document.createElement(tag);
+        element.textContent = text;
+        output.append(element);
+        return element;
+    };
+    const dateLabel = date=>date.toLocaleString(
+        'de-DE',{timeZone:'Europe/Berlin'}
+    )+' · Europe/Berlin';
+
+    addText('h1','IFC Folientechnik · Aufmaßübersicht');
+    addText('p',project.name+' · '+project.id+' · '+project.city);
+    addText('p','Ausgabe erstellt: '+dateLabel(new Date()));
+    addText('p','Daten zuletzt geladen: '+dateLabel(measurementLoadedAt));
+    addText('p','Testumgebung · Demo-Daten · Keine Freigabe zur Abrechnung')
+        .className = 'print-note';
+
+    addText('h2','Gesamt- und Bereichssummen');
+    const summary = $('measurementSummary').cloneNode(true);
+    summary.removeAttribute('id');
+    summary.querySelectorAll('[id]').forEach(
+        element=>element.removeAttribute('id')
+    );
+    output.append(summary);
+
+    addText('h2','Einzelpositionen');
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const heading = document.createElement('tr');
+    for(const label of [
+        'Element','Bereich','Breite · mm','Höhe · mm',
+        'Anzahl','Glasfläche · m²','Version'
+    ]){
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        heading.append(cell);
+    }
+    head.append(heading);
+    table.append(head);
+
+    const body = document.createElement('tbody');
+    for(const row of measurementRows){
+        const line = document.createElement('tr');
+        for(const value of [
+            row.window_ref,row.location_label || 'Ohne Bereich',
+            row.width_mm,row.height_mm,row.quantity,
+            measurementAreaLabel(measurementSquareMillimetres(row)),
+            row.version
+        ]){
+            const cell = document.createElement('td');
+            cell.textContent = String(value);
+            line.append(cell);
+        }
+        body.append(line);
+    }
+    table.append(body);
+    output.append(table);
+    addText('p',
+        'Glasflächen ohne Verschnitt oder Materialzuschläge. '+
+        'Die Versionsnummer bezeichnet den geladenen Stand der Position. '+
+        'Spätere Korrekturen können diesen Stand verändern.'
+    ).className = 'print-note';
+    return true;
+}
+
+$('printMeasurements').addEventListener('click',()=>{
+    if(!$('measurementForm').classList.contains('hidden')){
+        status('measurementStatus',
+            'Bitte die offene Bearbeitung zuerst speichern oder abbrechen.',
+            'error');
+        return;
+    }
+    if(buildMeasurementPrint())window.print();
+});
+
+window.addEventListener('beforeprint',buildMeasurementPrint);
+
 </script>
+
 </body>
 </html>

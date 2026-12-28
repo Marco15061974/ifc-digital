@@ -163,6 +163,46 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_04_print_overview_and_pdf(self):
+        self.enter_measurement()
+        self.page.evaluate("""() => {
+            window.printCalls = 0;
+            window.print = () => { window.printCalls++; };
+        }""")
+        self.page.locator("#printMeasurements").click()
+        self.assertEqual(self.page.evaluate("window.printCalls"), 1)
+
+        self.page.emulate_media(media="print")
+        output = self.page.locator("#measurementPrint")
+        expect(output).to_be_visible()
+        expect(self.page.locator("main")).to_be_hidden()
+        expect(output).to_contain_text("IFC Folientechnik")
+        expect(output).to_contain_text("PRJ-DEMO-001")
+        expect(output).to_contain_text("Fassadenfolie Bürokomplex")
+        expect(output).to_contain_text("Daten zuletzt geladen")
+        expect(output).to_contain_text("3,60 m² Glasfläche")
+        expect(output).to_contain_text("Keine Freigabe zur Abrechnung")
+        expect(output.locator("table").nth(1).locator("tbody td")).to_have_text(
+            ["TABLET-001", "Fassade Nord", "1200", "1500", "2", "3,60", "1"]
+        )
+        expect(output.get_by_role("button")).to_have_count(0)
+        expect(output.locator("input")).to_have_count(0)
+
+        pdf = self.page.pdf(
+            prefer_css_page_size=True,
+            print_background=True,
+        )
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertGreater(len(pdf), 1000)
+
+        self.page.emulate_media(media="screen")
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(output).to_be_empty()
+        expect(self.page.locator("#printMeasurements")).to_be_disabled()
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -170,18 +210,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 3:
-        raise RuntimeError("Expected three tablet browser tests")
+    if len(names) != 4:
+        raise RuntimeError("Expected four tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 3
+        result.wasSuccessful() and result.testsRun == 4
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.4 Tablet-Browsertests: " +
-          ("PASS (3/3)" if success else "FAIL"))
+    print("V7.10.5 Tablet-Browsertests: " +
+          ("PASS (4/4)" if success else "FAIL"))
     return 0 if success else 1
 
 

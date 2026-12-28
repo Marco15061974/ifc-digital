@@ -1,4 +1,4 @@
-name: IFC Digital V7.10.4 - API, Datenbank und Browser
+name: IFC Digital V7.10.5 - API, Datenbank und Browser
 
 'on':
   push:
@@ -319,7 +319,7 @@ jobs:
         run: python -B -m sprint342.measurements_v710_http_db_test
 
   measurement-tablet-browser-tests:
-    name: V7.10 - 3 Measurement Tablet Browser Tests
+    name: V7.10 - 4 Measurement Tablet Browser Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
