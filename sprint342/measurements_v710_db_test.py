@@ -27,6 +27,9 @@ class MeasurementDatabaseTests(InstallerProfileDatabaseTests):
         )
         with cls.env.connect() as conn:
             conn.execute(migration.read_text())
+            conn.execute(
+                (migration.parent / "008_measurement_film_v7108.sql").read_text()
+            )
 
     def setUp(self):
         super().setUp()
@@ -243,6 +246,86 @@ class MeasurementDatabaseTests(InstallerProfileDatabaseTests):
         )), 2)
 
 
+
+    def test_measurement_12_film_creation_and_history(self):
+        row = self.measurements.create(
+            self.token, PROJECT, "FILM-001", "Fassade Nord",
+            1200, 1500, 2, "Folie beim Aufmass festgelegt",
+            film_name="3M Prestige 70 Exterior", mounting_side="outside"
+        )
+        self.assertEqual(row["film_name"], "3M Prestige 70 Exterior")
+        self.assertEqual(row["mounting_side"], "outside")
+        self.assertEqual(row["version"], 1)
+        history = self.measurements.history(self.token, PROJECT, row["id"])
+        self.assertEqual(
+            history[0]["after_state"]["film_name"], row["film_name"]
+        )
+        self.assertEqual(
+            history[0]["after_state"]["mounting_side"], "outside"
+        )
+
+    def test_measurement_13_assignment_correction_is_versioned(self):
+        row = self.create_measurement()
+        self.assertEqual(row["film_name"], "")
+        self.assertEqual(row["mounting_side"], "unassigned")
+        updated = self.measurements.correct(
+            self.token, PROJECT, row["id"], 1,
+            row["window_ref"], row["location_label"],
+            row["width_mm"], row["height_mm"], row["quantity"],
+            "Folienzuordnung nach Planung",
+            film_name="Milchglasfolie", mounting_side="inside"
+        )
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(updated["area_m2"], row["area_m2"])
+        history = self.measurements.history(self.token, PROJECT, row["id"])
+        self.assertEqual(history[1]["before_state"]["film_name"], "")
+        self.assertEqual(
+            history[1]["before_state"]["mounting_side"], "unassigned"
+        )
+        self.assertEqual(
+            history[1]["after_state"]["film_name"], "Milchglasfolie"
+        )
+        self.assertEqual(
+            history[1]["after_state"]["mounting_side"], "inside"
+        )
+
+    def test_measurement_14_omitted_assignment_is_preserved(self):
+        row = self.measurements.create(
+            self.token, PROJECT, "F-001", "Fassade Nord",
+            1200, 1500, 2, "Folie festgelegt",
+            film_name="Testfolie", mounting_side="outside"
+        )
+        updated = self.correct_measurement(row)
+        self.assertEqual(updated["film_name"], "Testfolie")
+        self.assertEqual(updated["mounting_side"], "outside")
+        unchanged = self.measurements.correct(
+            self.token, PROJECT, row["id"], updated["version"],
+            "F-001", "Fassade Nord", 1250, 1500, 2,
+            "Zuordnung erneut geprueft",
+            film_name="Testfolie", mounting_side="outside"
+        )
+        self.assertFalse(unchanged["changed"])
+        self.assertEqual(unchanged["version"], updated["version"])
+
+    def test_measurement_15_invalid_assignment_is_rejected(self):
+        for film, side in (
+            ("x" * 161, "inside"),
+            ("Folie\nmit Umbruch", "inside"),
+            ("Testfolie", "roof"),
+            ("Testfolie", True),
+        ):
+            with self.subTest(film=film, side=side):
+                with self.assertRaises(MeasurementInputError):
+                    self.measurements.create(
+                        self.token, PROJECT, "FILM-INVALID", "",
+                        1000, 1000, 1, "Ungueltige Zuordnung",
+                        film_name=film, mounting_side=side
+                    )
+        self.assertEqual(
+            self.measurements.list_measurements(self.token, PROJECT), []
+        )
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -250,18 +333,18 @@ def main():
         )
         if name.startswith("test_measurement_")
     ]
-    if len(names) != 11:
-        raise RuntimeError("Expected eleven measurement tests")
+    if len(names) != 15:
+        raise RuntimeError("Expected fifteen measurement tests")
     suite = unittest.TestSuite(
         MeasurementDatabaseTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 11
+        result.wasSuccessful() and result.testsRun == 15
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.1 Aufmass-Datenbanktests: " +
-          ("PASS (11/11)" if success else "FAIL"))
+    print("V7.10.8 Aufmass-Datenbanktests: " +
+          ("PASS (15/15)" if success else "FAIL"))
     return 0 if success else 1
 
 

@@ -184,7 +184,7 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         expect(output).to_contain_text("3,60 m² Glasfläche")
         expect(output).to_contain_text("Keine Freigabe zur Abrechnung")
         expect(output.locator("table").nth(1).locator("tbody td")).to_have_text(
-            ["TABLET-001", "Fassade Nord", "1200", "1500", "2", "3,60", "1"]
+            ["TABLET-001", "Fassade Nord", "1200", "1500", "2", "3,60", "Nicht zugeordnet", "Noch offen", "1"]
         )
         expect(output.get_by_role("button")).to_have_count(0)
         expect(output.locator("input")).to_have_count(0)
@@ -324,6 +324,73 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_07_film_assignment_history_duplicate_and_print(self):
+        self.enter_measurement()
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Korrigieren", exact=True
+        ).click()
+        expect(self.page.locator("#measurementFilm")).to_have_value("")
+        expect(self.page.locator("#measurementSide")).to_have_value("unassigned")
+        self.page.locator("#measurementFilm").fill("Testfolie A")
+        self.page.locator("#measurementSide").select_option("outside")
+        self.page.locator("#measurementReason").fill("Folie nach Planung zugeordnet")
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaß gespeichert"
+        )
+        expect(self.page.locator("#measurementList")).to_contain_text("Testfolie A")
+        expect(self.page.locator("#measurementList")).to_contain_text("Außen")
+
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Korrigieren", exact=True
+        ).click()
+        expect(self.page.locator("#measurementFilm")).to_have_value("Testfolie A")
+        expect(self.page.locator("#measurementSide")).to_have_value("outside")
+        self.page.locator("#measurementFilm").fill("Testfolie B")
+        self.page.locator("#measurementSide").select_option("inside")
+        self.page.locator("#measurementReason").fill("Folienplanung korrigiert")
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaß gespeichert"
+        )
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Historie", exact=True
+        ).click()
+        expect(self.page.locator("#measurementHistory")).to_be_visible()
+        history = self.page.locator("#measurementHistoryList")
+        expect(history).to_contain_text("Version 3")
+        expect(history).to_contain_text("Folie: Testfolie A")
+        expect(history).to_contain_text("Folie: Testfolie B")
+        expect(history).to_contain_text("Montageseite: Innen")
+
+        self.page.evaluate("() => { window.print = () => {}; }")
+        self.page.locator("#printMeasurements").click()
+        printed = self.page.locator("#measurementPrint").text_content()
+        self.assertIn("Testfolie B", printed)
+        self.assertIn("Innen", printed)
+
+        self.page.locator("#measurementList").get_by_role(
+            "button", name="Duplizieren", exact=True
+        ).click()
+        expect(self.page.locator("#measurementFilm")).to_have_value("Testfolie B")
+        expect(self.page.locator("#measurementSide")).to_have_value("inside")
+        expect(self.page.locator("#measurementRef")).to_have_value("")
+        self.page.locator("#measurementRef").fill("FILM-COPY")
+        self.page.locator("#measurementReason").fill("Weitere Position mit gleicher Folie")
+        self.page.locator("#saveMeasurement").click()
+        expect(self.page.locator("#measurementStatus")).to_contain_text(
+            "Aufmaß gespeichert"
+        )
+        from sprint342.measurements_v710_db_test import PROJECT
+        rows = self.measurements.list_measurements(self.token, PROJECT)
+        copied = next(row for row in rows if row["window_ref"] == "FILM-COPY")
+        self.assertEqual(copied["film_name"], "Testfolie B")
+        self.assertEqual(copied["mounting_side"], "inside")
+        self.assertEqual(copied["version"], 1)
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -331,18 +398,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 6:
-        raise RuntimeError("Expected six tablet browser tests")
+    if len(names) != 7:
+        raise RuntimeError("Expected seven tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 6
+        result.wasSuccessful() and result.testsRun == 7
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.7 Tablet-Browsertests: " +
-          ("PASS (6/6)" if success else "FAIL"))
+    print("V7.10.8 Tablet-Browsertests: " +
+          ("PASS (7/7)" if success else "FAIL"))
     return 0 if success else 1
 
 

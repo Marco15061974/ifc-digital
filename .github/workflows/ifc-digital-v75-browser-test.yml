@@ -1,4 +1,4 @@
-name: IFC Digital V7.10.7 - API, Datenbank und Browser
+name: IFC Digital V7.10.8 - API, Datenbank und Browser
 
 'on':
   push:
@@ -283,7 +283,7 @@ jobs:
         run: python -B -m sprint342.installer_profile_v795_db_test --database-ready
 
   measurement-service-db-tests:
-    name: V7.10 - 11 Measurement Database Tests
+    name: V7.10 - 15 Measurement Database Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -301,7 +301,7 @@ jobs:
         run: python -B -m sprint342.measurements_v710_db_test
 
   measurement-http-db-tests:
-    name: V7.10 - 8 Measurement HTTP Database Tests
+    name: V7.10 - 11 Measurement HTTP Database Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -319,7 +319,7 @@ jobs:
         run: python -B -m sprint342.measurements_v710_http_db_test
 
   measurement-tablet-browser-tests:
-    name: V7.10 - 6 Measurement Tablet Browser Tests
+    name: V7.10 - 7 Measurement Tablet Browser Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

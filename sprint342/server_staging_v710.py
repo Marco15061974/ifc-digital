@@ -94,7 +94,17 @@ class Handler(v79.Handler):
                 "project_id", "measurement_id", "expected_version",
             } | value_fields,
         }[path]
-        if set(data) != expected:
+        optional_fields = {"film_name", "mounting_side"} if path in (
+            BASE + "create", BASE + "correct"
+        ) else set()
+        if not expected <= set(data) or set(data) - expected - optional_fields:
+            return self.measurement_error(400, "invalid_data")
+        if "film_name" in data and not isinstance(data["film_name"], str):
+            return self.measurement_error(400, "invalid_data")
+        if "mounting_side" in data and (
+            not isinstance(data["mounting_side"], str)
+            or data["mounting_side"] not in ("unassigned", "inside", "outside")
+        ):
             return self.measurement_error(400, "invalid_data")
 
         service = MeasurementsV710(auth)
@@ -115,11 +125,17 @@ class Handler(v79.Handler):
                 data["quantity"], data["reason"],
             )
             if path == BASE + "create":
-                result = service.create(token, project_id, *values)
+                result = service.create(
+                    token, project_id, *values,
+                    film_name=data.get("film_name", ""),
+                    mounting_side=data.get("mounting_side", "unassigned"),
+                )
             else:
                 result = service.correct(
                     token, project_id, data["measurement_id"],
-                    data["expected_version"], *values
+                    data["expected_version"], *values,
+                    film_name=data.get("film_name"),
+                    mounting_side=data.get("mounting_side"),
                 )
             response_key = "measurement"
 

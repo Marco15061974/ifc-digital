@@ -279,6 +279,65 @@ def upgrade_measurements():
     return True
 
 
+
+def upgrade_measurement_film():
+    migration = (
+        ROOT / "database/migrations/008_measurement_film_v7108.sql"
+    ).read_text()
+    if migration.count("BEGIN;") != 1 or migration.count("COMMIT;") != 1:
+        raise RuntimeError("Unexpected film migration boundaries")
+    migration = migration.replace("BEGIN;", "", 1).replace("COMMIT;", "", 1)
+
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(79655434)")
+        if conn.execute(
+            "SELECT version FROM ifc_manual_preview_metadata"
+        ).fetchall() != [(1,)]:
+            raise RuntimeError("Unknown manual preview schema")
+        if conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='measurements_v710'"
+        ).fetchone() is None:
+            raise RuntimeError("Measurement schema required")
+
+        columns = conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='ifc_measurements' "
+            "AND column_name IN ('film_name','mounting_side')"
+        ).fetchall()
+        applied = conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='measurement_film_v7108'"
+        ).fetchone()
+        if applied is not None:
+            if {row[0] for row in columns} != {"film_name","mounting_side"}:
+                raise RuntimeError("Film schema incomplete")
+            return False
+        if columns:
+            raise RuntimeError("Unmarked film schema; review required")
+
+        old_columns = (
+            "id,project_id,window_ref,location_label,width_mm,height_mm,"
+            "quantity,version,created_by,updated_by,created_at,updated_at"
+        )
+        query = "SELECT " + old_columns + " FROM ifc_measurements ORDER BY id"
+        before = conn.execute(query).fetchall()
+        history_query = "SELECT * FROM ifc_measurement_history ORDER BY id"
+        history_before = conn.execute(history_query).fetchall()
+
+        conn.execute(migration)
+
+        if conn.execute(query).fetchall() != before:
+            raise RuntimeError("Existing measurements changed unexpectedly")
+        if conn.execute(history_query).fetchall() != history_before:
+            raise RuntimeError("Existing history changed unexpectedly")
+        conn.execute(
+            "INSERT INTO ifc_manual_preview_features(feature) "
+            "VALUES('measurement_film_v7108')"
+        )
+    return True
+
+
 def preview_process():
     state = STATE_DIR / "process.json"
     if not state.exists():
@@ -321,6 +380,7 @@ def serve_preview():
         ensure_database()
         fresh = initialize_database()
         upgrade_measurements()
+        upgrade_measurement_film()
         handler = configure_application()
         server = ThreadingHTTPServer(("127.0.0.1", 8080), handler)
         server.daemon_threads = True
@@ -330,7 +390,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.10.7-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.10.8-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)

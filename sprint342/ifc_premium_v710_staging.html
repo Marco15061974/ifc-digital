@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.7 – Test</title>
+<title>IFC Digital Premium V7.10.8 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.7 · Staging</b>
+<b>IFC Digital Premium V7.10.8 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -332,6 +332,19 @@ step="1" inputmode="numeric" required>
 <label for="measurementQuantity">Anzahl</label>
 <input id="measurementQuantity" type="number" min="1" max="10000"
 step="1" inputmode="numeric" value="1" required>
+</div>
+<div class="field">
+<label for="measurementFilm">Folienbezeichnung · optional</label>
+<input id="measurementFilm" type="text" maxlength="160"
+placeholder="Hersteller und genaue Produktbezeichnung">
+</div>
+<div class="field">
+<label for="measurementSide">Montageseite</label>
+<select id="measurementSide">
+<option value="unassigned">Noch offen</option>
+<option value="inside">Innen</option>
+<option value="outside">Außen</option>
+</select>
 </div>
 <div class="field">
 <label for="measurementReason">Erfassungs- / Änderungsgrund</label>
@@ -659,7 +672,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.7 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.8 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2415,7 +2428,7 @@ function renderMeasurements(){
     const heading = document.createElement('tr');
     for(const label of [
         'Element','Bereich','Breite × Höhe · mm',
-        'Anzahl','Fläche · m²','Version','Aktionen'
+        'Anzahl','Fläche · m²','Folie','Montageseite','Version','Aktionen'
     ]){
         const cell = document.createElement('th');
         cell.textContent = label;
@@ -2429,7 +2442,9 @@ function renderMeasurements(){
         for(const value of [
             row.window_ref,row.location_label,
             row.width_mm+' × '+row.height_mm,
-            row.quantity,measurementAreaLabel(measurementSquareMillimetres(row)),row.version
+            row.quantity,measurementAreaLabel(measurementSquareMillimetres(row)),
+            row.film_name || 'Nicht zugeordnet',
+            measurementSideLabel(row.mounting_side),row.version
         ]){
             const cell = document.createElement('td');
             cell.textContent = String(value);
@@ -2472,6 +2487,8 @@ function openMeasurement(row=null){
         measurementWidth:row?.width_mm || '',
         measurementHeight:row?.height_mm || '',
         measurementQuantity:row?.quantity || 1,
+        measurementFilm:row?.film_name || '',
+        measurementSide:row?.mounting_side || 'unassigned',
         measurementReason:''
     };
     for(const [id,value] of Object.entries(fields))$(id).value = value;
@@ -2545,7 +2562,9 @@ async function saveMeasurement(event){
         width_mm:Number($('measurementWidth').value),
         height_mm:Number($('measurementHeight').value),
         quantity:Number($('measurementQuantity').value),
-        reason:$('measurementReason').value.trim()
+        reason:$('measurementReason').value.trim(),
+        film_name:$('measurementFilm').value.trim(),
+        mounting_side:$('measurementSide').value
     };
     if(!payload.window_ref || payload.reason.length < 3 ||
        ![payload.width_mm,payload.height_mm,payload.quantity]
@@ -2616,9 +2635,16 @@ $('measurementForm').addEventListener('submit',saveMeasurement);
 
 function measurementStateText(state){
     if(state === null)return 'Noch kein vorheriger Stand';
+    const film = Object.hasOwn(state,'film_name')
+        ? (state.film_name || 'Nicht zugeordnet')
+        : 'Damals nicht erfasst';
+    const side = Object.hasOwn(state,'mounting_side')
+        ? measurementSideLabel(state.mounting_side)
+        : 'Damals nicht erfasst';
     return state.window_ref+' · '+(state.location_label || 'Ohne Bereich')+
         ' · '+state.width_mm+' × '+state.height_mm+' mm'+
-        ' · Anzahl '+state.quantity;
+        ' · Anzahl '+state.quantity+
+        ' · Folie: '+film+' · Montageseite: '+side;
 }
 
 async function loadMeasurementHistory(row){
@@ -2819,7 +2845,7 @@ function buildMeasurementPrint(){
     const heading = document.createElement('tr');
     for(const label of [
         'Element','Bereich','Breite · mm','Höhe · mm',
-        'Anzahl','Glasfläche · m²','Version'
+        'Anzahl','Glasfläche · m²','Folie','Montageseite','Version'
     ]){
         const cell = document.createElement('th');
         cell.textContent = label;
@@ -2835,6 +2861,8 @@ function buildMeasurementPrint(){
             row.window_ref,row.location_label || 'Ohne Bereich',
             row.width_mm,row.height_mm,row.quantity,
             measurementAreaLabel(measurementSquareMillimetres(row)),
+            row.film_name || 'Nicht zugeordnet',
+            measurementSideLabel(row.mounting_side),
             row.version
         ]){
             const cell = document.createElement('td');
@@ -2846,6 +2874,8 @@ function buildMeasurementPrint(){
     table.append(body);
     output.append(table);
     addText('p',
+        'Folienangaben und Montageseiten sind Planungsangaben; '+
+        'die technische Produkteignung ist gesondert zu prüfen. '+
         'Glasflächen ohne Verschnitt oder Materialzuschläge. '+
         'Die Versionsnummer bezeichnet den geladenen Stand der Position. '+
         'Spätere Korrekturen können diesen Stand verändern.'
@@ -2874,7 +2904,9 @@ function duplicateMeasurement(row){
         measurementLocation:row.location_label,
         measurementWidth:row.width_mm,
         measurementHeight:row.height_mm,
-        measurementQuantity:row.quantity
+        measurementQuantity:row.quantity,
+        measurementFilm:row.film_name || '',
+        measurementSide:row.mounting_side || 'unassigned' 
     };
     for(const [id,value] of Object.entries(fields))$(id).value = value;
     $('measurementRef').value = '';
@@ -2925,6 +2957,15 @@ $('resetMeasurementFilters').addEventListener('click',()=>{
     $('measurementAreaFilter').value = '';
     applyMeasurementFilters();
 });
+
+
+function measurementSideLabel(side){
+    return {
+        unassigned:'Noch offen',
+        inside:'Innen',
+        outside:'Außen'
+    }[side] || 'Nicht erfasst';
+}
 
 </script>
 

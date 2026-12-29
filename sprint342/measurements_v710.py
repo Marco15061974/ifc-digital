@@ -68,12 +68,25 @@ class MeasurementsV710:
             "quantity": cls._integer(quantity, "quantity", 10000),
         }
 
+    @classmethod
+    def _film_values(cls, film_name, mounting_side):
+        film_name = cls._text(film_name, "film name", 0, 160)
+        if not isinstance(mounting_side, str) or mounting_side not in (
+            "unassigned", "inside", "outside"
+        ):
+            raise MeasurementInputError("Invalid mounting side")
+        return {
+            "film_name": film_name,
+            "mounting_side": mounting_side,
+        }
+
     @staticmethod
     def _result(row):
         keys = (
             "id", "project_id", "window_ref", "location_label",
             "width_mm", "height_mm", "quantity", "version",
             "created_by", "updated_by", "created_at", "updated_at",
+            "film_name", "mounting_side",
         )
         result = dict(zip(keys, row))
         result["created_at"] = result["created_at"].isoformat()
@@ -86,7 +99,8 @@ class MeasurementsV710:
 
     COLUMNS = (
         "id,project_id,window_ref,location_label,width_mm,height_mm,"
-        "quantity,version,created_by,updated_by,created_at,updated_at"
+        "quantity,version,created_by,updated_by,created_at,updated_at,"
+        "film_name,mounting_side"
     )
 
     @staticmethod
@@ -104,11 +118,13 @@ class MeasurementsV710:
         )
 
     def create(self, token, project_id, window_ref, location_label,
-               width_mm, height_mm, quantity, reason):
+               width_mm, height_mm, quantity, reason,
+               film_name="", mounting_side="unassigned"):
         actor_id = self._actor(token, project_id, "measurements.write")
         values = self._values(
             window_ref, location_label, width_mm, height_mm, quantity
         )
+        values.update(self._film_values(film_name, mounting_side))
         reason = self._text(reason, "reason", 3, 500)
         try:
             with self.auth.connect() as conn:
@@ -116,14 +132,15 @@ class MeasurementsV710:
                 row = conn.execute(
                     "INSERT INTO ifc_measurements "
                     "(project_id,window_ref,location_label,width_mm,"
-                    "height_mm,quantity,created_by,updated_by) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING "
+                    "height_mm,quantity,created_by,updated_by,film_name,mounting_side) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING "
                     + self.COLUMNS,
                     (
                         project_id, values["window_ref"],
                         values["location_label"], values["width_mm"],
                         values["height_mm"], values["quantity"],
                         actor_id, actor_id,
+                        values["film_name"], values["mounting_side"],
                     )
                 ).fetchone()
                 self._history(
@@ -140,7 +157,7 @@ class MeasurementsV710:
 
     def correct(self, token, project_id, measurement_id, expected_version,
                 window_ref, location_label, width_mm, height_mm,
-                quantity, reason):
+                quantity, reason, film_name=None, mounting_side=None):
         actor_id = self._actor(token, project_id, "measurements.write")
         self._integer(measurement_id, "measurement ID", 9223372036854775807)
         self._integer(expected_version, "version", 9223372036854775806)
@@ -168,6 +185,14 @@ class MeasurementsV710:
                      "height_mm", "quantity"),
                     row[2:7]
                 ))
+                before.update({
+                    "film_name": row[12],
+                    "mounting_side": row[13],
+                })
+                values.update(self._film_values(
+                    row[12] if film_name is None else film_name,
+                    row[13] if mounting_side is None else mounting_side,
+                ))
                 if before == values:
                     result = self._result(row)
                     result["changed"] = False
@@ -175,14 +200,16 @@ class MeasurementsV710:
                 updated = conn.execute(
                     "UPDATE ifc_measurements SET window_ref=%s,"
                     "location_label=%s,width_mm=%s,height_mm=%s,"
-                    "quantity=%s,version=version+1,updated_by=%s,"
+                    "quantity=%s,film_name=%s,mounting_side=%s,"
+                    "version=version+1,updated_by=%s,"
                     "updated_at=clock_timestamp() "
                     "WHERE id=%s AND project_id=%s RETURNING "
                     + self.COLUMNS,
                     (
                         values["window_ref"], values["location_label"],
                         values["width_mm"], values["height_mm"],
-                        values["quantity"], actor_id,
+                        values["quantity"], values["film_name"],
+                        values["mounting_side"], actor_id,
                         measurement_id, project_id,
                     )
                 ).fetchone()

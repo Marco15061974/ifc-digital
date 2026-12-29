@@ -169,6 +169,87 @@ class MeasurementHttpTests(MeasurementDatabaseTests):
         self.assertEqual(body["code"], "unavailable")
 
 
+
+    def test_http_09_film_assignment_and_correction(self):
+        data = self.payload()
+        data.update({
+            "film_name": "Testfolie A",
+            "mounting_side": "outside",
+        })
+        status, body = self.request("create", data, self.token)
+        self.assertEqual(status, 201)
+        row = body["measurement"]
+        self.assertEqual(row["film_name"], "Testfolie A")
+        self.assertEqual(row["mounting_side"], "outside")
+
+        data.update({
+            "measurement_id": row["id"],
+            "expected_version": 1,
+            "film_name": "Testfolie B",
+            "mounting_side": "inside",
+            "reason": "Folienplanung korrigiert",
+        })
+        status, body = self.request("correct", data, self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["measurement"]["version"], 2)
+
+        status, body = self.request("history", {
+            "project_id": PROJECT,
+            "measurement_id": row["id"],
+        }, self.token)
+        self.assertEqual(status, 200)
+        entry = body["history"][1]
+        self.assertEqual(entry["before_state"]["film_name"], "Testfolie A")
+        self.assertEqual(entry["after_state"]["film_name"], "Testfolie B")
+        self.assertEqual(entry["before_state"]["mounting_side"], "outside")
+        self.assertEqual(entry["after_state"]["mounting_side"], "inside")
+
+    def test_http_10_invalid_film_fields_are_rejected(self):
+        for change in (
+            {"film_name": None},
+            {"film_name": "x" * 161},
+            {"mounting_side": None},
+            {"mounting_side": "roof"},
+        ):
+            with self.subTest(change=change):
+                data = self.payload()
+                data.update(change)
+                status, body = self.request("create", data, self.token)
+                self.assertEqual(status, 400)
+                self.assertEqual(body["code"], "invalid_data")
+        self.assertEqual(
+            self.measurements.list_measurements(self.token, PROJECT), []
+        )
+
+    def test_http_11_viewer_cannot_change_film(self):
+        from sprint342.user_invitations_v78_db_test import PASSWORD
+        status, body = self.request("create", self.payload(), self.token)
+        self.assertEqual(status, 201)
+        row = body["measurement"]
+        self.assignments.set_project(
+            self.admin, self.uid, PROJECT, "viewer"
+        )
+        self.token = self.auth.login(
+            "einladung@ifc.example", PASSWORD
+        )["token"]
+        data = self.payload()
+        data.update({
+            "measurement_id": row["id"],
+            "expected_version": 1,
+            "film_name": "Nicht erlaubte Aenderung",
+            "mounting_side": "inside",
+        })
+        status, body = self.request("correct", data, self.token)
+        self.assertEqual(status, 403)
+        self.assertEqual(body["code"], "forbidden")
+        current = self.measurements.list_measurements(
+            self.token, PROJECT
+        )[0]
+        self.assertEqual(current["film_name"], "")
+        self.assertEqual(current["mounting_side"], "unassigned")
+        self.assertEqual(current["version"], 1)
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -176,18 +257,18 @@ def main():
         )
         if name.startswith("test_http_")
     ]
-    if len(names) != 8:
-        raise RuntimeError("Expected eight HTTP tests")
+    if len(names) != 11:
+        raise RuntimeError("Expected eleven HTTP tests")
     suite = unittest.TestSuite(
         MeasurementHttpTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 8
+        result.wasSuccessful() and result.testsRun == 11
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.2 Aufmass-HTTP-Tests: " +
-          ("PASS (8/8)" if success else "FAIL"))
+    print("V7.10.8 Aufmass-HTTP-Tests: " +
+          ("PASS (11/11)" if success else "FAIL"))
     return 0 if success else 1
 
 
