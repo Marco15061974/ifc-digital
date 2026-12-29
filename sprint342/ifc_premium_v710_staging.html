@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.6 – Test</title>
+<title>IFC Digital Premium V7.10.7 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.6 · Staging</b>
+<b>IFC Digital Premium V7.10.7 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -281,6 +281,28 @@ Drucken / PDF speichern
 </button>
 </div>
 <div id="measurementSummary" class="hidden"></div>
+
+<div id="measurementFilters" class="hidden">
+<div class="formgrid">
+<div class="field">
+<label for="measurementSearch">Elementnummer suchen</label>
+<input id="measurementSearch" type="text" maxlength="80"
+placeholder="Zum Beispiel Test-003">
+</div>
+<div class="field">
+<label for="measurementAreaFilter">Bereich filtern</label>
+<select id="measurementAreaFilter">
+<option value="">Alle Bereiche</option>
+</select>
+</div>
+</div>
+<button id="resetMeasurementFilters" class="secondary" type="button">
+Filter zurücksetzen
+</button>
+<p id="measurementMatches" role="status" aria-live="polite"></p>
+<p class="muted">Filter gelten für die Liste.
+Projektsummen und PDF enthalten alle geladenen Positionen.</p>
+</div>
 <div id="measurementList"></div>
 
 <form id="measurementForm" class="hidden" style="margin-top:20px">
@@ -637,7 +659,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.6 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.7 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2268,6 +2290,9 @@ updateAssignmentButtons();
 function updateMeasurementButtons(){
     const ready = trustedOrigin && !!token && !busy && !measurementBusy;
     $('loadMeasurements').disabled = !ready;
+    for(const id of [
+        'measurementSearch','measurementAreaFilter','resetMeasurementFilters'
+    ])$(id).disabled = !ready || !measurementLoaded;
     $('printMeasurements').disabled =
         !ready || !measurementLoaded || measurementRows.length === 0;
     $('newMeasurement').disabled = !ready || !measurementLoaded;
@@ -2293,6 +2318,12 @@ function clearMeasurements(){
     $('measurementList').replaceChildren();
     $('measurementSummary').replaceChildren();
     $('measurementLocations').replaceChildren();
+    $('measurementSearch').value = '';
+    $('measurementAreaFilter').replaceChildren(
+        new Option('Alle Bereiche','')
+    );
+    $('measurementMatches').textContent = '';
+    $('measurementFilters').classList.add('hidden');
     $('measurementPrint').replaceChildren();
     $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
@@ -2364,11 +2395,18 @@ function renderMeasurements(){
         locations.append(option);
     }
     renderMeasurementSummary();
+    prepareMeasurementFilters();
+    const visibleRows = filteredMeasurements();
+    $('measurementMatches').textContent =
+        visibleRows.length+' von '+measurementRows.length+' Positionen angezeigt.';
+    $('measurementFilters').classList.toggle('hidden',!measurementLoaded);
     const container = $('measurementList');
     container.replaceChildren();
-    if(measurementRows.length === 0){
+    if(visibleRows.length === 0){
         const empty = document.createElement('p');
-        empty.textContent = 'Für dieses Projekt sind noch keine Aufmaße gespeichert.';
+        empty.textContent = measurementRows.length
+            ? 'Keine Position passt zu den gewählten Filtern.'
+            : 'Für dieses Projekt sind noch keine Aufmaße gespeichert.';
         container.append(empty);
         return;
     }
@@ -2386,7 +2424,7 @@ function renderMeasurements(){
     head.append(heading);
     table.append(head);
     const body = document.createElement('tbody');
-    for(const row of measurementRows){
+    for(const row of visibleRows){
         const line = document.createElement('tr');
         for(const value of [
             row.window_ref,row.location_label,
@@ -2848,6 +2886,45 @@ function duplicateMeasurement(row){
         'einen Erfassungsgrund eingeben. Noch nicht gespeichert.');
     $('measurementRef').focus();
 }
+
+
+function prepareMeasurementFilters(){
+    const select = $('measurementAreaFilter');
+    const previous = select.value;
+    select.replaceChildren(new Option('Alle Bereiche',''));
+    const areas = [...new Set(measurementRows.map(row=>row.location_label))]
+        .sort((a,b)=>a.localeCompare(b,'de'));
+    for(const area of areas){
+        select.append(new Option(area || 'Ohne Bereich',JSON.stringify(area)));
+    }
+    if([...select.options].some(option=>option.value === previous)){
+        select.value = previous;
+    }
+}
+
+function filteredMeasurements(){
+    const search = $('measurementSearch').value.trim().toLocaleLowerCase('de');
+    const area = $('measurementAreaFilter').value;
+    return measurementRows.filter(row=>
+        row.window_ref.toLocaleLowerCase('de').includes(search) &&
+        (!area || JSON.stringify(row.location_label) === area)
+    );
+}
+
+function applyMeasurementFilters(){
+    if(measurementBusy || !measurementLoaded)return;
+    $('measurementHistoryList').replaceChildren();
+    $('measurementHistory').classList.add('hidden');
+    renderMeasurements();
+}
+
+$('measurementSearch').addEventListener('input',applyMeasurementFilters);
+$('measurementAreaFilter').addEventListener('change',applyMeasurementFilters);
+$('resetMeasurementFilters').addEventListener('click',()=>{
+    $('measurementSearch').value = '';
+    $('measurementAreaFilter').value = '';
+    applyMeasurementFilters();
+});
 
 </script>
 

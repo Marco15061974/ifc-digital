@@ -265,6 +265,65 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_06_search_and_area_filters(self):
+        from sprint342.measurements_v710_db_test import PROJECT
+        self.enter_measurement()
+        for reference, location in (
+            ("WEST-002", "Fassade West"),
+            ("WEST-003", "Fassade West"),
+        ):
+            self.measurements.create(
+                self.token, PROJECT, reference, location,
+                1000, 1000, 1, "Filtertest weitere Position"
+            )
+        self.page.locator("#loadMeasurements").click()
+        matches = self.page.locator("#measurementMatches")
+        totals = self.page.locator("#measurementTotals")
+        expect(matches).to_have_text("3 von 3 Positionen angezeigt.")
+        expect(totals).to_have_text(
+            "3 Positionen · 4 Elemente · 5,60 m² Glasfläche"
+        )
+
+        self.page.locator("#measurementAreaFilter").select_option(
+            label="Fassade West"
+        )
+        expect(matches).to_have_text("2 von 3 Positionen angezeigt.")
+        self.page.locator("#measurementSearch").fill("west-003")
+        expect(matches).to_have_text("1 von 3 Positionen angezeigt.")
+        expect(self.page.locator("#measurementList tbody tr")).to_have_count(1)
+        expect(self.page.locator("#measurementList")).to_contain_text("WEST-003")
+        expect(totals).to_have_text(
+            "3 Positionen · 4 Elemente · 5,60 m² Glasfläche"
+        )
+
+        self.page.evaluate("""() => {
+            window.print = () => {};
+        }""")
+        self.page.locator("#printMeasurements").click()
+        printed = self.page.locator("#measurementPrint")
+        self.assertIn("TABLET-001", printed.text_content())
+        self.assertIn("WEST-002", printed.text_content())
+        self.assertIn("WEST-003", printed.text_content())
+
+        self.page.locator("#measurementSearch").fill("nicht-vorhanden")
+        expect(matches).to_have_text("0 von 3 Positionen angezeigt.")
+        expect(self.page.locator("#measurementList")).to_contain_text(
+            "Keine Position passt"
+        )
+        self.page.locator("#resetMeasurementFilters").click()
+        expect(matches).to_have_text("3 von 3 Positionen angezeigt.")
+        expect(self.page.locator("#measurementSearch")).to_have_value("")
+        expect(self.page.locator("#measurementAreaFilter")).to_have_value("")
+
+        self.page.locator("#measurementSearch").fill("WEST")
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(self.page.locator("#measurementFilters")).to_be_hidden()
+        expect(self.page.locator("#measurementSearch")).to_have_value("")
+        expect(self.page.locator("#measurementAreaFilter")).to_have_value("")
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -272,18 +331,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 5:
-        raise RuntimeError("Expected five tablet browser tests")
+    if len(names) != 6:
+        raise RuntimeError("Expected six tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 5
+        result.wasSuccessful() and result.testsRun == 6
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.6 Tablet-Browsertests: " +
-          ("PASS (5/5)" if success else "FAIL"))
+    print("V7.10.7 Tablet-Browsertests: " +
+          ("PASS (6/6)" if success else "FAIL"))
     return 0 if success else 1
 
 
