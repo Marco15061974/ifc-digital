@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.8 – Test</title>
+<title>IFC Digital Premium V7.10.9 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.8 · Staging</b>
+<b>IFC Digital Premium V7.10.9 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -672,7 +672,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.8 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.10.9 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2798,6 +2798,7 @@ function renderMeasurementSummary(){
         table.append(body);
         container.append(table);
     }
+    appendMeasurementFilmSummary(container);
     container.classList.remove('hidden');
 }
 
@@ -2831,7 +2832,7 @@ function buildMeasurementPrint(){
     addText('p','Testumgebung · Demo-Daten · Keine Freigabe zur Abrechnung')
         .className = 'print-note';
 
-    addText('h2','Gesamt- und Bereichssummen');
+    addText('h2','Gesamt-, Bereichs- und Foliensummen');
     const summary = $('measurementSummary').cloneNode(true);
     summary.removeAttribute('id');
     summary.querySelectorAll('[id]').forEach(
@@ -2965,6 +2966,90 @@ function measurementSideLabel(side){
         inside:'Innen',
         outside:'Außen'
     }[side] || 'Nicht erfasst';
+}
+
+
+function appendMeasurementFilmSummary(container){
+    const heading = document.createElement('h3');
+    heading.textContent = 'Glasflächen je Folie und Montageseite';
+    container.append(heading);
+
+    const groups = new Map();
+    let openPositions = 0;
+    let openArea = 0n;
+    for(const row of measurementRows){
+        const film = row.film_name || '';
+        const side = row.mounting_side || 'unassigned';
+        const key = JSON.stringify([film,side]);
+        if(!groups.has(key)){
+            groups.set(key,{
+                film:film,side:side,positions:0,quantity:0n,area:0n
+            });
+        }
+        const group = groups.get(key);
+        const area = measurementSquareMillimetres(row);
+        group.positions++;
+        group.quantity += BigInt(row.quantity);
+        group.area += area;
+        if(!film || side === 'unassigned'){
+            openPositions++;
+            openArea += area;
+        }
+    }
+
+    const note = document.createElement('p');
+    note.id = 'measurementFilmOpen';
+    note.textContent = openPositions
+        ? 'Zuordnung noch offen: '+openPositions+' Positionen · '+
+          measurementAreaLabel(openArea)+' m² Glasfläche. '+
+          'Folie oder Montageseite fehlt.'
+        : 'Alle geladenen Positionen haben eine Folie und Montageseite.';
+    container.append(note);
+
+    const table = document.createElement('table');
+    table.id = 'measurementFilmSummary';
+    const head = document.createElement('thead');
+    const headingRow = document.createElement('tr');
+    for(const label of [
+        'Folie','Montageseite','Positionen','Elemente','Glasfläche · m²'
+    ]){
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        headingRow.append(cell);
+    }
+    head.append(headingRow);
+    table.append(head);
+
+    const body = document.createElement('tbody');
+    const sorted = [...groups.values()].sort((a,b)=>
+        a.film.localeCompare(b.film,'de') ||
+        measurementSideLabel(a.side).localeCompare(
+            measurementSideLabel(b.side),'de'
+        )
+    );
+    for(const group of sorted){
+        const line = document.createElement('tr');
+        for(const value of [
+            group.film || 'Nicht zugeordnet',
+            measurementSideLabel(group.side),
+            group.positions.toLocaleString('de-DE'),
+            group.quantity.toLocaleString('de-DE'),
+            measurementAreaLabel(group.area)
+        ]){
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            line.append(cell);
+        }
+        body.append(line);
+    }
+    table.append(body);
+    container.append(table);
+
+    const info = document.createElement('p');
+    info.textContent =
+        'Alle geladenen Positionen · Glasflächen ohne Verschnitt. '+
+        'Gleiche Folienbezeichnungen werden gemeinsam ausgewertet.';
+    container.append(info);
 }
 
 </script>

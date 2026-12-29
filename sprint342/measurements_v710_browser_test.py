@@ -183,7 +183,7 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         expect(output).to_contain_text("Daten zuletzt geladen")
         expect(output).to_contain_text("3,60 m² Glasfläche")
         expect(output).to_contain_text("Keine Freigabe zur Abrechnung")
-        expect(output.locator("table").nth(1).locator("tbody td")).to_have_text(
+        expect(output.locator("table").last.locator("tbody td")).to_have_text(
             ["TABLET-001", "Fassade Nord", "1200", "1500", "2", "3,60", "Nicht zugeordnet", "Noch offen", "1"]
         )
         expect(output.get_by_role("button")).to_have_count(0)
@@ -391,6 +391,79 @@ class MeasurementBrowserTests(MeasurementHttpTests):
         self.assertEqual(self.page_errors, [])
 
 
+
+    def test_browser_08_film_and_side_area_totals(self):
+        from sprint342.measurements_v710_db_test import PROJECT
+        self.enter_measurement()
+        for reference, side, quantity in (
+            ("FILM-IN", "inside", 1),
+            ("FILM-OUT-1", "outside", 2),
+            ("FILM-OUT-2", "outside", 1),
+        ):
+            self.measurements.create(
+                self.token, PROJECT, reference, "Fassade West",
+                1000, 1000, quantity, "Folienauswertung testen",
+                film_name="Testfolie A", mounting_side=side
+            )
+        self.page.locator("#loadMeasurements").click()
+        table = self.page.locator("#measurementFilmSummary")
+        expect(table.locator("tbody tr")).to_have_count(3)
+
+        def group(side):
+            return table.locator("tbody tr").filter(
+                has=self.page.get_by_role("cell", name=side, exact=True)
+            )
+
+        expect(group("Innen").locator("td")).to_have_text(
+            ["Testfolie A", "Innen", "1", "1", "1,00"]
+        )
+        expect(group("Außen").locator("td")).to_have_text(
+            ["Testfolie A", "Außen", "2", "3", "3,00"]
+        )
+        expect(group("Noch offen").locator("td")).to_have_text(
+            ["Nicht zugeordnet", "Noch offen", "1", "2", "3,60"]
+        )
+        expect(self.page.locator("#measurementFilmOpen")).to_contain_text(
+            "1 Positionen · 3,60 m²"
+        )
+
+        self.page.locator("#measurementSearch").fill("FILM-IN")
+        expect(self.page.locator("#measurementMatches")).to_have_text(
+            "1 von 4 Positionen angezeigt."
+        )
+        expect(group("Außen").locator("td")).to_have_text(
+            ["Testfolie A", "Außen", "2", "3", "3,00"]
+        )
+        self.page.locator("#resetMeasurementFilters").click()
+
+        rows = self.measurements.list_measurements(self.token, PROJECT)
+        original = next(row for row in rows if row["window_ref"] == "TABLET-001")
+        self.measurements.correct(
+            self.token, PROJECT, original["id"], original["version"],
+            original["window_ref"], original["location_label"],
+            original["width_mm"], original["height_mm"], original["quantity"],
+            "Offene Zuordnung vervollstaendigt",
+            film_name="Testfolie A", mounting_side="outside"
+        )
+        self.page.locator("#loadMeasurements").click()
+        expect(table.locator("tbody tr")).to_have_count(2)
+        expect(group("Außen").locator("td")).to_have_text(
+            ["Testfolie A", "Außen", "3", "5", "6,60"]
+        )
+        expect(self.page.locator("#measurementFilmOpen")).to_have_text(
+            "Alle geladenen Positionen haben eine Folie und Montageseite."
+        )
+
+        self.page.evaluate("() => { window.print = () => {}; }")
+        self.page.locator("#printMeasurements").click()
+        printed = self.page.locator("#measurementPrint")
+        self.assertIn("Glasflächen je Folie und Montageseite", printed.text_content())
+        self.assertIn("6,60", printed.text_content())
+        self.page.locator("#projectSelect").select_option("PRJ-DEMO-002")
+        expect(self.page.locator("#measurementFilmSummary")).to_have_count(0)
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -398,18 +471,18 @@ def main():
         )
         if name.startswith("test_browser_")
     ]
-    if len(names) != 7:
-        raise RuntimeError("Expected seven tablet browser tests")
+    if len(names) != 8:
+        raise RuntimeError("Expected eight tablet browser tests")
     suite = unittest.TestSuite(
         MeasurementBrowserTests(name) for name in names
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 7
+        result.wasSuccessful() and result.testsRun == 8
         and not result.skipped and not result.expectedFailures
     )
-    print("V7.10.8 Tablet-Browsertests: " +
-          ("PASS (7/7)" if success else "FAIL"))
+    print("V7.10.9 Tablet-Browsertests: " +
+          ("PASS (8/8)" if success else "FAIL"))
     return 0 if success else 1
 
 
