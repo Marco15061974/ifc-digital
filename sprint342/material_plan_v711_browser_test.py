@@ -154,6 +154,69 @@ class MaterialBrowserTests(MeasurementBrowserTests):
         self.assertEqual(self.page_errors, [])
 
 
+    def test_material_browser_05_graph(self):
+        self.page.locator(
+            "#materialOrientation-" + str(self.row["id"])
+        ).select_option("180")
+        self.calculate()
+
+        graph = self.page.locator(
+            "#materialResult svg.material-roll-svg"
+        )
+        expect(graph).to_have_count(1)
+        expect(graph).to_have_attribute("viewBox", "0 0 1520 3120")
+        expect(graph.locator('rect[data-kind="cut"]')).to_have_count(5)
+        expect(graph.locator('rect[data-kind="rest"]')).to_have_count(3)
+        expect(graph.locator(
+            'rect[data-kind="cut"][data-orientation="180"]'
+        )).to_have_count(5)
+
+        shapes = graph.locator("rect").evaluate_all("""
+            nodes => nodes.map(node => ({
+                kind: node.getAttribute('data-kind'),
+                x: Number(node.getAttribute('x')),
+                y: Number(node.getAttribute('y')),
+                w: Number(node.getAttribute('width')),
+                h: Number(node.getAttribute('height'))
+            }))
+        """)
+        self.assertEqual(
+            sum(s["w"] * s["h"] for s in shapes), 1520 * 3120
+        )
+        self.assertEqual(
+            sum(s["w"] * s["h"] for s in shapes if s["kind"] == "cut"),
+            5 * 540 * 1040
+        )
+        for index, shape in enumerate(shapes):
+            self.assertGreater(shape["w"], 0)
+            self.assertGreater(shape["h"], 0)
+            self.assertGreaterEqual(shape["x"], 0)
+            self.assertGreaterEqual(shape["y"], 0)
+            self.assertLessEqual(shape["x"] + shape["w"], 1520)
+            self.assertLessEqual(shape["y"] + shape["h"], 3120)
+            for other in shapes[index + 1:]:
+                overlap = (
+                    shape["x"] < other["x"] + other["w"]
+                    and other["x"] < shape["x"] + shape["w"]
+                    and shape["y"] < other["y"] + other["h"]
+                    and other["y"] < shape["y"] + shape["h"]
+                )
+                self.assertFalse(overlap, "Overlapping graphic rectangles")
+
+        expect(self.page.locator(
+            "#materialResult .material-roll-tail"
+        )).to_contain_text("27,38")
+
+        self.page.evaluate("() => { window.print = () => {}; }")
+        self.page.locator("#printMeasurements").click()
+        expect(self.page.locator(
+            "#measurementPrint svg.material-roll-svg"
+        )).to_have_count(1)
+        pdf = self.page.pdf(prefer_css_page_size=True)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertEqual(self.page_errors, [])
+
+
 def main():
     names = [
         name for name in unittest.defaultTestLoader.getTestCaseNames(
@@ -161,16 +224,16 @@ def main():
         )
         if name.startswith("test_material_browser_")
     ]
-    if len(names) != 4:
-        raise RuntimeError("Expected four material tablet tests")
+    if len(names) != 5:
+        raise RuntimeError("Expected five material tablet tests")
     suite = unittest.TestSuite(MaterialBrowserTests(name) for name in names)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     success = (
-        result.wasSuccessful() and result.testsRun == 4
+        result.wasSuccessful() and result.testsRun == 5
         and not result.skipped and not result.expectedFailures
     )
     print("V7.11 Material-Tablet-Tests: " +
-          ("PASS (4/4)" if success else "FAIL"))
+          ("PASS (5/5)" if success else "FAIL"))
     return 0 if success else 1
 
 

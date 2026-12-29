@@ -434,7 +434,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.11.1-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.11.2-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)
