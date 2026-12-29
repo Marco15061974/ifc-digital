@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.11 – Test</title>
+<title>IFC Digital Premium V7.11.1 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.11 · Staging</b>
+<b>IFC Digital Premium V7.11.1 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -342,6 +342,19 @@ Materialbedarf berechnen
 <div id="materialStatus" class="status" role="status" aria-live="polite">
 Bitte Aufmaße laden.
 </div>
+
+<div class="actions" style="margin:12px 0">
+<button id="saveMaterialSettings" type="button" class="secondary" disabled>
+Einstellungen speichern
+</button>
+<button id="reloadMaterialSettings" type="button" class="secondary" disabled>
+Gespeicherte Einstellungen laden
+</button>
+<button id="confirmMaterialReview" type="button"
+class="secondary hidden" disabled>Ausrichtungen geprüft</button>
+</div>
+<div id="materialSettingsStatus" class="status" role="status"
+aria-live="polite">Noch keine Foliengruppe ausgewählt.</div>
 <div id="materialResult"></div>
 </div>
 
@@ -713,7 +726,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.11 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.11.1 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -748,6 +761,11 @@ let measurementEditing = null;
 let measurementLoaded = false;
 let measurementLoadedAt = null;
 let materialPlan = null;
+let materialSettingsVersion = null;
+let materialSettingsReady = false;
+let materialSettingsRevision = 0;
+let materialReviewRequired = false;
+
 
 let assignmentBusy = false;
 let assignmentRevision = 0;
@@ -2351,6 +2369,16 @@ function updateMeasurementButtons(){
     ])$(id).disabled = !ready || !measurementLoaded;
     $('calculateMaterial').disabled = !ready || !measurementLoaded ||
         !$('materialGroup').value;
+
+    const settingsAllowed = ready && measurementLoaded &&
+        !!$('materialGroup').value;
+    $('reloadMaterialSettings').disabled = !settingsAllowed;
+    $('saveMaterialSettings').disabled = !settingsAllowed ||
+        !materialSettingsReady || materialReviewRequired;
+    $('confirmMaterialReview').disabled = !settingsAllowed ||
+        !materialSettingsReady;
+    $('calculateMaterial').disabled = $('calculateMaterial').disabled ||
+        !materialSettingsReady || materialReviewRequired;
     $('materialOrientations').querySelectorAll('select').forEach(
         element=>element.disabled = !ready
     );
@@ -2394,6 +2422,13 @@ function clearMeasurements(){
     $('materialGroup').replaceChildren();
     $('materialOrientations').replaceChildren();
     $('materialResult').replaceChildren();
+    materialSettingsRevision++;
+    materialSettingsVersion = null;
+    materialSettingsReady = false;
+    materialReviewRequired = false;
+    $('confirmMaterialReview').classList.add('hidden');
+    status('materialSettingsStatus','Noch keine Foliengruppe ausgewählt.');
+
     status('materialStatus','Bitte Aufmaße laden.');
     $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
@@ -3145,8 +3180,16 @@ function clearMaterialResult(){
     $('materialResult').replaceChildren();
 }
 
-function selectMaterialGroup(){
+async function selectMaterialGroup(){
     clearMaterialResult();
+    materialSettingsRevision++;
+    materialSettingsVersion = null;
+    materialSettingsReady = false;
+    materialReviewRequired = false;
+    $('confirmMaterialReview').classList.add('hidden');
+    $('materialRollWidth').value = '1520';
+    $('materialRollLength').value = '30.5';
+    $('materialAllowance').value = '20';
     const container = $('materialOrientations');
     container.replaceChildren();
     const value = $('materialGroup').value;
@@ -3182,6 +3225,7 @@ function selectMaterialGroup(){
         ? 'Ausrichtungen prüfen und Materialbedarf berechnen.'
         : 'Bitte Foliengruppe auswählen.');
     updateMeasurementButtons();
+    if(value)await loadMaterialSettings();
 }
 
 async function calculateMaterialPlan(){
@@ -3366,6 +3410,176 @@ function renderMaterialPlan(plan){
         'unterschiedlichen Positionen. Restflächen können teilweise '+
         'weiter nutzbar sein. Rollenenden sind nicht in der Restfläche enthalten.');
 }
+
+
+function settingsContextValid(context,revision,group){
+    return measurementContextValid(context) &&
+        revision === materialSettingsRevision &&
+        group === $('materialGroup').value;
+}
+
+async function materialSettingsRequest(action,payload,context){
+    const {response,data} = await jsonRequest(
+        '/api/v1/material/settings/'+action,{
+            method:'POST',
+            headers:{
+                Authorization:'Bearer '+context.token,
+                'Content-Type':'application/json'
+            },
+            body:JSON.stringify(payload)
+        });
+    if(!measurementContextValid(context))throw Error('Ansicht gewechselt.');
+    if(response.status === 401){
+        resetSession('Bitte erneut anmelden.','error');
+        show('login');
+        throw Error('Sitzung abgelaufen.');
+    }
+    if(response.status === 403)throw Error('Keine Berechtigung.');
+    if(response.status === 409)throw Error(
+        'Einstellungen oder Aufmaße geändert. Bitte erneut laden.'
+    );
+    if(response.status === 400)throw Error('Bitte die Eingaben prüfen.');
+    if(!response.ok || data.status !== 'ok' || !data.settings){
+        throw Error('Keine bestätigte Serverantwort.');
+    }
+    return data.settings;
+}
+
+async function loadMaterialSettings(){
+    if(measurementBusy || !validSession() || !$('materialGroup').value)return;
+    const context = measurementContext();
+    const group = $('materialGroup').value;
+    const revision = ++materialSettingsRevision;
+    const [film,side] = JSON.parse(group);
+    clearMaterialResult();
+    materialSettingsReady = false;
+    materialSettingsVersion = null;
+    measurementBusy = true;
+    updateMeasurementButtons();
+    status('materialSettingsStatus','Gespeicherte Einstellungen werden geladen ...');
+    try{
+        const saved = await materialSettingsRequest('load',{
+            project_id:context.project,film_name:film,mounting_side:side
+        },context);
+        if(!settingsContextValid(context,revision,group))return;
+        if(!Number.isSafeInteger(saved.version) || saved.version < 0 ||
+           typeof saved.saved !== 'boolean')throw Error('Ungültige Einstellungen.');
+        materialSettingsVersion = saved.version;
+        materialReviewRequired = false;
+        if(saved.saved){
+            $('materialRollWidth').value = String(saved.roll_width_mm);
+            $('materialRollLength').value = String(saved.roll_length_mm/1000);
+            $('materialAllowance').value = String(saved.allowance_mm);
+            materialReviewRequired = saved.requires_review === true;
+            $('materialOrientations').querySelectorAll('select').forEach(select=>{
+                const id = select.dataset.measurementId;
+                const row = measurementRows.find(item=>String(item.id) === id);
+                const stored = saved.orientation_state?.[id];
+                const matches = stored &&
+                    stored.measurement_version === row?.version;
+                select.value = matches
+                    ? String(saved.active_orientations?.[id] ?? 0) : '0';
+                if(!matches)materialReviewRequired = true;
+            });
+        }
+        materialSettingsReady = true;
+        $('confirmMaterialReview').classList.toggle(
+            'hidden',!materialReviewRequired
+        );
+        status('materialSettingsStatus',materialReviewRequired
+            ? 'Aufmaßstand geändert. Ausrichtungen aller Positionen prüfen '+
+              'und mit „Ausrichtungen geprüft“ bestätigen.'
+            : saved.saved
+                ? 'Gespeicherte Einstellungen geladen · Version '+saved.version
+                : 'Noch keine Einstellungen gespeichert. Standardwerte aktiv.',
+            materialReviewRequired ? 'error' : 'ok');
+    }catch(error){
+        if(settingsContextValid(context,revision,group)){
+            status('materialSettingsStatus',error.message,'error');
+        }
+    }finally{
+        if(settingsContextValid(context,revision,group)){
+            measurementBusy = false;
+            updateMeasurementButtons();
+        }
+    }
+}
+
+$('reloadMaterialSettings').addEventListener('click',loadMaterialSettings);
+$('confirmMaterialReview').addEventListener('click',()=>{
+    if(measurementBusy || !materialSettingsReady)return;
+    materialReviewRequired = false;
+    $('confirmMaterialReview').classList.add('hidden');
+    clearMaterialResult();
+    status('materialSettingsStatus',
+        'Ausrichtungen geprüft. Einstellungen bitte speichern.');
+    updateMeasurementButtons();
+});
+
+
+async function saveMaterialSettings(){
+    if(measurementBusy || !materialSettingsReady || materialReviewRequired ||
+       !validSession() || !$('materialGroup').value)return;
+    if(!$('materialAllowance').reportValidity() ||
+       !$('materialRollLength').reportValidity())return;
+
+    const context = measurementContext();
+    const group = $('materialGroup').value;
+    const revision = materialSettingsRevision;
+    const [film,side] = JSON.parse(group);
+    const orientations = {};
+    for(const select of $('materialOrientations').querySelectorAll('select')){
+        const id = select.dataset.measurementId;
+        const row = measurementRows.find(item=>String(item.id) === id);
+        if(!row)return;
+        orientations[id] = {
+            measurement_version:row.version,
+            orientation:Number(select.value)
+        };
+    }
+    const payload = {
+        project_id:context.project,film_name:film,mounting_side:side,
+        roll_width_mm:Number($('materialRollWidth').value),
+        roll_length_mm:Math.round(Number($('materialRollLength').value)*1000),
+        allowance_mm:Number($('materialAllowance').value),
+        orientation_state:orientations,
+        expected_version:materialSettingsVersion
+    };
+    clearMaterialResult();
+    measurementBusy = true;
+    updateMeasurementButtons();
+    status('materialSettingsStatus','Einstellungen werden gespeichert ...');
+    try{
+        const saved = await materialSettingsRequest('save',payload,context);
+        if(!settingsContextValid(context,revision,group))return;
+        if(!Number.isSafeInteger(saved.version) || saved.version <= 0 ||
+           saved.project_id !== context.project || saved.film_name !== film ||
+           saved.mounting_side !== side || typeof saved.changed !== 'boolean'){
+            throw Error('Speicherung nicht eindeutig bestätigt.');
+        }
+        materialSettingsVersion = saved.version;
+        status('materialSettingsStatus',saved.changed
+            ? 'Einstellungen gespeichert · Version '+saved.version
+            : 'Einstellungen unverändert · Version '+saved.version,
+            'ok');
+    }catch(error){
+        if(settingsContextValid(context,revision,group)){
+            materialSettingsReady = false;
+            materialSettingsVersion = null;
+            status('materialSettingsStatus',
+                'Speicherung nicht bestätigt: '+error.message+
+                ' Bitte Aufmaße und gespeicherte Einstellungen erneut laden.',
+                'error');
+        }
+    }finally{
+        if(settingsContextValid(context,revision,group)){
+            measurementBusy = false;
+            updateMeasurementButtons();
+        }
+    }
+}
+
+$('saveMaterialSettings').addEventListener('click',saveMaterialSettings);
 
 </script>
 

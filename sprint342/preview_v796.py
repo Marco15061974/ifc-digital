@@ -56,9 +56,10 @@ def configure_application():
         "IFC_V79_ASSIGNMENTS_TEST_ONLY": "1",
         "IFC_V710_MEASUREMENTS_TEST_ONLY": "1",
         "IFC_V711_MATERIAL_TEST_ONLY": "1",
+        "IFC_V7111_SETTINGS_TEST_ONLY": "1",
         "IFC_SESSION_SECRET_HEX": secrets.token_hex(32),
     })
-    from sprint342 import server_staging_v711 as api
+    from sprint342 import server_staging_v7111 as api
     from sprint342 import server_staging_v74 as ui
     if api.v69.server.DATABASE_URL != DATABASE:
         raise RuntimeError("Application database mismatch")
@@ -339,6 +340,47 @@ def upgrade_measurement_film():
     return True
 
 
+
+def upgrade_material_settings():
+    sql = (
+        ROOT / "database/migrations/009_material_settings_v7111.sql"
+    ).read_text()
+    if sql.count("BEGIN;") != 1 or sql.count("COMMIT;") != 1:
+        raise RuntimeError("Unexpected settings migration boundaries")
+    sql = sql.replace("BEGIN;", "", 1).replace("COMMIT;", "", 1)
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(79655434)")
+        if conn.execute(
+            "SELECT version FROM ifc_manual_preview_metadata"
+        ).fetchall() != [(1,)]:
+            raise RuntimeError("Unknown preview schema")
+        if conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='measurement_film_v7108'"
+        ).fetchone() is None:
+            raise RuntimeError("Film schema required")
+        tables = conn.execute(
+            "SELECT to_regclass('public.ifc_material_settings'),"
+            "to_regclass('public.ifc_material_settings_history')"
+        ).fetchone()
+        applied = conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='material_settings_v7111'"
+        ).fetchone()
+        if applied is not None:
+            if any(table is None for table in tables):
+                raise RuntimeError("Settings schema incomplete")
+            return False
+        if any(table is not None for table in tables):
+            raise RuntimeError("Unmarked settings schema; review required")
+        conn.execute(sql)
+        conn.execute(
+            "INSERT INTO ifc_manual_preview_features(feature) "
+            "VALUES('material_settings_v7111')"
+        )
+    return True
+
+
 def preview_process():
     state = STATE_DIR / "process.json"
     if not state.exists():
@@ -382,6 +424,7 @@ def serve_preview():
         fresh = initialize_database()
         upgrade_measurements()
         upgrade_measurement_film()
+        upgrade_material_settings()
         handler = configure_application()
         server = ThreadingHTTPServer(("127.0.0.1", 8080), handler)
         server.daemon_threads = True
@@ -391,7 +434,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.11-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.11.1-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)

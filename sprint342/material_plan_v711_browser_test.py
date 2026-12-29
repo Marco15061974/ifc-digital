@@ -8,12 +8,29 @@ from sprint342.measurements_v710_db_test import PROJECT
 
 
 class MaterialBrowserTests(MeasurementBrowserTests):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from pathlib import Path
+        migration = (
+            Path(__file__).resolve().parent.parent
+            / "database/migrations/009_material_settings_v7111.sql"
+        )
+        if not cls.env.owns_fixture:
+            raise RuntimeError("Owned disposable database required")
+        with cls.env.connect() as conn:
+            conn.execute(migration.read_text())
+
+
     def setUp(self):
         super().setUp()
-        from sprint342 import server_staging_v711
+        from sprint342 import server_staging_v7111 as server_staging_v711
         self.httpd.RequestHandlerClass = server_staging_v711.Handler
         flags = patch.dict(
-            "os.environ", {"IFC_V711_MATERIAL_TEST_ONLY": "1"}
+            "os.environ", {
+                "IFC_V711_MATERIAL_TEST_ONLY": "1",
+                "IFC_V7111_SETTINGS_TEST_ONLY": "1",
+            }
         )
         flags.start()
         self.addCleanup(flags.stop)
