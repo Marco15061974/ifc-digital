@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.10.9 – Test</title>
+<title>IFC Digital Premium V7.11 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -216,7 +216,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.10.9 · Staging</b>
+<b>IFC Digital Premium V7.11 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -304,6 +304,47 @@ Filter zurücksetzen
 Projektsummen und PDF enthalten alle geladenen Positionen.</p>
 </div>
 <div id="measurementList"></div>
+<div id="materialTools" class="hidden" style="margin-top:24px">
+<h2>Materialplanung · Zuschnittvorschau</h2>
+<p class="muted">Planung je Folie und Montageseite.
+Aufmaßwerte werden nicht verändert. Ohne Restbreitenoptimierung
+zwischen unterschiedlichen Positionen.</p>
+<div class="formgrid">
+<div class="field">
+<label for="materialGroup">Folie / Montageseite</label>
+<select id="materialGroup"></select>
+</div>
+<div class="field">
+<label for="materialRollWidth">Rollenbreite</label>
+<select id="materialRollWidth">
+<option value="915">91,5 cm</option>
+<option value="1520" selected>152 cm</option>
+<option value="1810">181 cm</option>
+</select>
+</div>
+<div class="field">
+<label for="materialAllowance">Zugabe je Kante · mm</label>
+<input id="materialAllowance" type="number" min="0" max="100"
+step="1" value="20" inputmode="numeric">
+</div>
+<div class="field">
+<label for="materialRollLength">Rollenlänge · m</label>
+<input id="materialRollLength" type="number" min="0.001" max="1000"
+step="0.001" value="30.5" inputmode="decimal">
+</div>
+</div>
+<p>90° nur für geeignete getrennte Elemente freigeben.
+Bei Stoßanschlüssen die erforderliche 180°-Ausrichtung kennzeichnen.</p>
+<div id="materialOrientations"></div>
+<button id="calculateMaterial" type="button" class="primary" disabled>
+Materialbedarf berechnen
+</button>
+<div id="materialStatus" class="status" role="status" aria-live="polite">
+Bitte Aufmaße laden.
+</div>
+<div id="materialResult"></div>
+</div>
+
 
 <form id="measurementForm" class="hidden" style="margin-top:20px">
 <h3 id="measurementHeading">Neues Aufmaß</h3>
@@ -672,7 +713,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.10.9 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.11 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -706,6 +747,7 @@ let measurementRows = [];
 let measurementEditing = null;
 let measurementLoaded = false;
 let measurementLoadedAt = null;
+let materialPlan = null;
 
 let assignmentBusy = false;
 let assignmentRevision = 0;
@@ -2304,6 +2346,15 @@ function updateMeasurementButtons(){
     const ready = trustedOrigin && !!token && !busy && !measurementBusy;
     $('loadMeasurements').disabled = !ready;
     for(const id of [
+        'materialGroup','materialRollWidth','materialAllowance',
+        'materialRollLength','calculateMaterial'
+    ])$(id).disabled = !ready || !measurementLoaded;
+    $('calculateMaterial').disabled = !ready || !measurementLoaded ||
+        !$('materialGroup').value;
+    $('materialOrientations').querySelectorAll('select').forEach(
+        element=>element.disabled = !ready
+    );
+    for(const id of [
         'measurementSearch','measurementAreaFilter','resetMeasurementFilters'
     ])$(id).disabled = !ready || !measurementLoaded;
     $('printMeasurements').disabled =
@@ -2338,6 +2389,12 @@ function clearMeasurements(){
     $('measurementMatches').textContent = '';
     $('measurementFilters').classList.add('hidden');
     $('measurementPrint').replaceChildren();
+    materialPlan = null;
+    $('materialTools').classList.add('hidden');
+    $('materialGroup').replaceChildren();
+    $('materialOrientations').replaceChildren();
+    $('materialResult').replaceChildren();
+    status('materialStatus','Bitte Aufmaße laden.');
     $('measurementSummary').classList.add('hidden');
     $('measurementHistoryList').replaceChildren();
     $('measurementHistory').classList.add('hidden');
@@ -2518,6 +2575,7 @@ async function loadMeasurements(){
             throw Error('Unvollständige Aufmaßdaten.');
         }
         measurementRows = data.measurements;
+        prepareMaterialGroups();
         measurementLoaded = true;
         measurementLoadedAt = new Date();
         renderMeasurements();
@@ -2874,6 +2932,15 @@ function buildMeasurementPrint(){
     }
     table.append(body);
     output.append(table);
+    if(materialPlan){
+        addText('h2','Materialplanung · Zuschnittvorschau');
+        const planning = $('materialResult').cloneNode(true);
+        planning.removeAttribute('id');
+        planning.querySelectorAll('[id]').forEach(
+            element=>element.removeAttribute('id')
+        );
+        output.append(planning);
+    }
     addText('p',
         'Folienangaben und Montageseiten sind Planungsangaben; '+
         'die technische Produkteignung ist gesondert zu prüfen. '+
@@ -3050,6 +3117,254 @@ function appendMeasurementFilmSummary(container){
         'Alle geladenen Positionen · Glasflächen ohne Verschnitt. '+
         'Gleiche Folienbezeichnungen werden gemeinsam ausgewertet.';
     container.append(info);
+}
+
+
+function prepareMaterialGroups(){
+    const select = $('materialGroup');
+    select.replaceChildren(new Option('Bitte Foliengruppe wählen',''));
+    const groups = new Map();
+    for(const row of measurementRows){
+        if(!row.film_name ||
+           !['inside','outside'].includes(row.mounting_side))continue;
+        const key = JSON.stringify([row.film_name,row.mounting_side]);
+        groups.set(key,row.film_name+' · '+measurementSideLabel(row.mounting_side));
+    }
+    for(const [key,label] of [...groups].sort(
+        (a,b)=>a[1].localeCompare(b[1],'de')
+    ))select.append(new Option(label,key));
+    $('materialTools').classList.remove('hidden');
+    status('materialStatus',groups.size
+        ? 'Bitte Foliengruppe auswählen.'
+        : 'Keine vollständig zugeordneten Positionen vorhanden.');
+}
+
+
+function clearMaterialResult(){
+    materialPlan = null;
+    $('materialResult').replaceChildren();
+}
+
+function selectMaterialGroup(){
+    clearMaterialResult();
+    const container = $('materialOrientations');
+    container.replaceChildren();
+    const value = $('materialGroup').value;
+    if(value){
+        const [film,side] = JSON.parse(value);
+        for(const row of measurementRows.filter(
+            item=>item.film_name === film && item.mounting_side === side
+        )){
+            const field = document.createElement('div');
+            field.className = 'field';
+            const label = document.createElement('label');
+            const id = 'materialOrientation-'+row.id;
+            label.htmlFor = id;
+            label.textContent = row.window_ref+' · '+row.width_mm+
+                ' × '+row.height_mm+' mm · Anzahl '+row.quantity;
+            const select = document.createElement('select');
+            select.id = id;
+            select.dataset.measurementId = String(row.id);
+            select.append(
+                new Option('0° · Laufrichtung beibehalten','0'),
+                new Option('180° · Ausrichtung am Stoß','180'),
+                new Option('90° erlaubt · nur geeignete getrennte Elemente','90')
+            );
+            select.addEventListener('change',()=>{
+                clearMaterialResult();
+                status('materialStatus','Ausrichtung geändert. Bitte neu berechnen.');
+            });
+            field.append(label,select);
+            container.append(field);
+        }
+    }
+    status('materialStatus',value
+        ? 'Ausrichtungen prüfen und Materialbedarf berechnen.'
+        : 'Bitte Foliengruppe auswählen.');
+    updateMeasurementButtons();
+}
+
+async function calculateMaterialPlan(){
+    if(measurementBusy || !measurementLoaded ||
+       !trustedOrigin || !validSession() || !$('materialGroup').value)return;
+    const context = measurementContext();
+    const [film,side] = JSON.parse($('materialGroup').value);
+    const allowance = Number($('materialAllowance').value);
+    const rollLength = Math.round(Number($('materialRollLength').value)*1000);
+    if(!$('materialAllowance').reportValidity() ||
+       !$('materialRollLength').reportValidity() ||
+       !Number.isSafeInteger(allowance) || !Number.isSafeInteger(rollLength))return;
+    const payload = {
+        project_id:context.project,
+        film_name:film,mounting_side:side,
+        roll_width_mm:Number($('materialRollWidth').value),
+        roll_length_mm:rollLength,allowance_mm:allowance,
+        allow_90_ids:[],reverse_180_ids:[]
+    };
+    $('materialOrientations').querySelectorAll('select').forEach(select=>{
+        const id = Number(select.dataset.measurementId);
+        if(select.value === '90')payload.allow_90_ids.push(id);
+        if(select.value === '180')payload.reverse_180_ids.push(id);
+    });
+    clearMaterialResult();
+    measurementBusy = true;
+    updateMeasurementButtons();
+    status('materialStatus','Materialbedarf wird berechnet ...');
+    try{
+        const {response,data} = await jsonRequest('/api/v1/material/plan',{
+            method:'POST',
+            headers:{
+                Authorization:'Bearer '+context.token,
+                'Content-Type':'application/json'
+            },
+            body:JSON.stringify(payload)
+        });
+        if(!measurementContextValid(context))return;
+        if(response.status === 401){
+            resetSession('Bitte erneut anmelden.','error');
+            show('login');
+            return;
+        }
+        if(response.status === 403)throw Error('Kein Projektzugriff.');
+        if(response.status === 400)throw Error('Planungseingaben prüfen.');
+        const plan = data.plan;
+        if(!response.ok || data.status !== 'ok' || !plan ||
+           plan.project_id !== context.project || plan.film_name !== film ||
+           plan.mounting_side !== side || !Array.isArray(plan.positions) ||
+           !Array.isArray(plan.rolls) || typeof plan.complete !== 'boolean'){
+            throw Error('Keine bestätigte Planung.');
+        }
+        const selected = measurementRows.filter(
+            row=>row.film_name === film && row.mounting_side === side
+        );
+        if(plan.positions.length !== selected.length ||
+           plan.positions.some(item=>!selected.some(row=>
+               row.id === item.measurement_id &&
+               row.version === item.measurement_version
+           )))throw Error('Aufmaße inzwischen geändert. Bitte erneut laden.');
+        materialPlan = plan;
+        renderMaterialPlan(plan);
+        status('materialStatus',plan.complete
+            ? 'Materialplanung berechnet.'
+            : 'Planung unvollständig: Nicht alle Zuschnitte passen.',
+            plan.complete ? 'ok' : 'error');
+    }catch(error){
+        if(measurementContextValid(context)){
+            clearMaterialResult();
+            status('materialStatus',error.message,'error');
+        }
+    }finally{
+        if(measurementContextValid(context)){
+            measurementBusy = false;
+            updateMeasurementButtons();
+        }
+    }
+}
+
+$('materialGroup').addEventListener('change',selectMaterialGroup);
+for(const id of ['materialRollWidth','materialAllowance','materialRollLength']){
+    $(id).addEventListener('input',()=>{
+        clearMaterialResult();
+        status('materialStatus','Planung geändert. Bitte neu berechnen.');
+    });
+}
+$('calculateMaterial').addEventListener('click',calculateMaterialPlan);
+
+
+function materialTable(headers,rows){
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const heading = document.createElement('tr');
+    for(const label of headers){
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        heading.append(cell);
+    }
+    head.append(heading);
+    table.append(head);
+    const body = document.createElement('tbody');
+    for(const values of rows){
+        const line = document.createElement('tr');
+        for(const value of values){
+            const cell = document.createElement('td');
+            cell.textContent = String(value);
+            line.append(cell);
+        }
+        body.append(line);
+    }
+    table.append(body);
+    return table;
+}
+
+function renderMaterialPlan(plan){
+    const container = $('materialResult');
+    container.replaceChildren();
+    const add = (tag,text)=>{
+        const element = document.createElement(tag);
+        element.textContent = text;
+        container.append(element);
+        return element;
+    };
+    const metres = mm=>(mm/1000).toLocaleString('de-DE',{
+        minimumFractionDigits:2,maximumFractionDigits:3
+    });
+    add('h3',plan.film_name+' · '+measurementSideLabel(plan.mounting_side));
+    add('p','Rollenbreite: '+plan.roll_width_mm+' mm · Rollenlänge: '+
+        metres(plan.roll_length_mm)+' m · Zugabe: '+
+        plan.allowance_per_edge_mm+' mm je Kante');
+    add('p','Andere oder offene Zuordnungen: '+
+        plan.excluded_position_count+' Positionen nicht in dieser Planung.');
+
+    const cuts = materialTable(
+        ['Element','Version','Anzahl','Zuschnitt · mm','Ausrichtung','Passprüfung'],
+        plan.positions.map(item=>[
+            item.window_ref,item.measurement_version,item.quantity,
+            item.cut_width_mm+' × '+item.cut_height_mm,
+            item.rotated_90 ? '90° ausdrücklich freigegeben'
+                : item.orientation_degrees === 180 ? '180°' : '0°',
+            item.fits_roll ? 'Passt'
+                : item.fits_only_with_90
+                    ? 'Passt nur gedreht; 90° nicht freigegeben'
+                    : 'Passt nicht auf diese Rolle'
+        ])
+    );
+    cuts.id = 'materialCutList';
+    container.append(cuts);
+
+    if(!plan.complete){
+        add('p','Keine vollständige Materialmenge berechnet. '+
+            'Rollenbreite, Zuschnittmaße oder zulässige Ausrichtung prüfen.');
+        return;
+    }
+
+    add('p','Benötigte Rollen: '+plan.rolls.length+
+        ' · Belegte Länge gesamt: '+metres(plan.used_length_mm)+' lfm')
+        .id = 'materialTotals';
+    add('p','Zuschnittfläche inklusive Zugabe: '+
+        measurementAreaLabel(BigInt(plan.cut_area_mm2))+' m² · '+
+        'Belegte Rollenfläche: '+
+        measurementAreaLabel(BigInt(plan.used_roll_area_mm2))+' m² · '+
+        'Restfläche innerhalb der belegten Länge: '+
+        measurementAreaLabel(BigInt(plan.offcut_area_mm2))+' m²');
+
+    for(const roll of plan.rolls){
+        add('h3','Rolle '+roll.number+' · belegt '+
+            metres(roll.used_length_mm)+' m · verbleibende Länge '+
+            metres(plan.roll_length_mm-roll.used_length_mm)+' m');
+        container.append(materialTable(
+            ['Element','Version','Stück nebeneinander',
+             'Breite je Stück · mm','Reihenlänge · mm',
+             'Start auf Rolle · mm','Ausrichtung'],
+            roll.cut_rows.map(line=>[
+                line.window_ref,line.measurement_version,line.count,
+                line.width_each_mm,line.length_mm,line.offset_mm,
+                line.orientation_degrees+'°'
+            ])
+        ));
+    }
+    add('p','Vorläufige Reihenbelegung ohne Optimierung zwischen '+
+        'unterschiedlichen Positionen. Restflächen können teilweise '+
+        'weiter nutzbar sein. Rollenenden sind nicht in der Restfläche enthalten.');
 }
 
 </script>
