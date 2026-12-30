@@ -58,9 +58,10 @@ def configure_application():
         "IFC_V711_MATERIAL_TEST_ONLY": "1",
         "IFC_V7111_SETTINGS_TEST_ONLY": "1",
         "IFC_V712_OPTIMIZATION_TEST_ONLY": "1",
+        "IFC_V713_PLANS_TEST_ONLY": "1",
         "IFC_SESSION_SECRET_HEX": secrets.token_hex(32),
     })
-    from sprint342 import server_staging_v712 as api
+    from sprint342 import server_staging_v713 as api
     from sprint342 import server_staging_v74 as ui
     if api.v69.server.DATABASE_URL != DATABASE:
         raise RuntimeError("Application database mismatch")
@@ -382,6 +383,49 @@ def upgrade_material_settings():
     return True
 
 
+
+def upgrade_material_plans():
+    sql = (
+        ROOT / "database/migrations/010_material_plans_v713.sql"
+    ).read_text()
+    if sql.count("BEGIN;") != 1 or sql.count("COMMIT;") != 1:
+        raise RuntimeError("Unexpected saved plan migration boundaries")
+    sql = sql.replace("BEGIN;", "", 1).replace("COMMIT;", "", 1)
+
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(79655434)")
+        if conn.execute(
+            "SELECT version FROM ifc_manual_preview_metadata"
+        ).fetchall() != [(1,)]:
+            raise RuntimeError("Unknown preview schema")
+        if conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='material_settings_v7111'"
+        ).fetchone() is None:
+            raise RuntimeError("Material settings schema required")
+
+        table = conn.execute(
+            "SELECT to_regclass('public.ifc_material_plan_versions')"
+        ).fetchone()[0]
+        applied = conn.execute(
+            "SELECT feature FROM ifc_manual_preview_features "
+            "WHERE feature='material_plans_v713'"
+        ).fetchone()
+        if applied is not None:
+            if table is None:
+                raise RuntimeError("Saved plan schema incomplete")
+            return False
+        if table is not None:
+            raise RuntimeError("Unmarked saved plan schema; review required")
+
+        conn.execute(sql)
+        conn.execute(
+            "INSERT INTO ifc_manual_preview_features(feature) "
+            "VALUES('material_plans_v713')"
+        )
+    return True
+
+
 def preview_process():
     state = STATE_DIR / "process.json"
     if not state.exists():
@@ -426,6 +470,7 @@ def serve_preview():
         upgrade_measurements()
         upgrade_measurement_film()
         upgrade_material_settings()
+        upgrade_material_plans()
         handler = configure_application()
         server = ThreadingHTTPServer(("127.0.0.1", 8080), handler)
         server.daemon_threads = True
@@ -435,7 +480,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.12-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.13-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)
