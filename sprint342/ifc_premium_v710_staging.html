@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.13 – Test</title>
+<title>IFC Digital Premium V7.13.1 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -161,7 +161,7 @@ main{padding:15px}
 }
 
 #measurementPrint{display:none}
-@page{size:A4 landscape;margin:12mm}
+@page{size:A4 portrait;margin:12mm}
 @media print{
     :root{color:#111;background:white;color-scheme:light}
     body{margin:0;background:white;color:#111}
@@ -200,8 +200,9 @@ main{padding:15px}
         border-color:#999;font-size:9pt;
     }
     .material-roll-figure figcaption{
-        break-after:avoid;margin-bottom:2mm;
+        break-after:avoid;margin-bottom:2mm;font-size:11pt;
     }
+    .material-roll-summary{break-after:avoid}
     .material-roll-scroll{
         max-height:none;overflow:visible;
         break-inside:avoid;
@@ -209,7 +210,7 @@ main{padding:15px}
     .material-roll-svg{
         width:var(--roll-print-width);
         height:var(--roll-print-height);
-        max-height:none;max-width:none;
+        max-height:none;max-width:none;margin:0 auto;
         print-color-adjust:exact;
         -webkit-print-color-adjust:exact;
     }
@@ -247,7 +248,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.13 · Staging</b>
+<b>IFC Digital Premium V7.13.1 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -773,7 +774,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.13 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.13.1 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -3477,9 +3478,6 @@ function renderMaterialPlan(plan){
         measurementAreaLabel(BigInt(plan.offcut_area_mm2))+' m²');
 
     for(const roll of plan.rolls){
-        add('h3','Rolle '+roll.number+' · belegt '+
-            metres(roll.used_length_mm)+' m · verbleibende Länge '+
-            metres(plan.roll_length_mm-roll.used_length_mm)+' m');
         container.append(renderMaterialRollGraph(plan,roll));
         container.append(materialTable(
             ['Element','Version','Stück nebeneinander',
@@ -3741,6 +3739,15 @@ function renderMaterialRollGraph(plan,roll){
         ' · maßstäbliche belegte Länge · Breite '+plan.roll_width_mm+
         ' mm × Länge '+roll.used_length_mm+' mm';
     figure.append(caption);
+    const summary = document.createElement('p');
+    summary.className = 'material-roll-summary';
+    const metres = mm=>(mm/1000).toLocaleString('de-DE',{
+        minimumFractionDigits:2,maximumFractionDigits:3
+    });
+    summary.textContent = 'Belegt '+metres(roll.used_length_mm)+
+        ' m · verbleibende Länge '+
+        metres(plan.roll_length_mm-roll.used_length_mm)+' m';
+    figure.append(summary);
 
     const scroll = document.createElement('div');
     scroll.className = 'material-roll-scroll';
@@ -3760,8 +3767,8 @@ function renderMaterialRollGraph(plan,roll){
     });
     svg.classList.add('material-roll-svg');
     const printScale = Math.min(
-        250 / plan.roll_width_mm,
-        140 / roll.used_length_mm
+        176 / plan.roll_width_mm,
+        210 / roll.used_length_mm
     );
     svg.style.setProperty(
         '--roll-print-width',
