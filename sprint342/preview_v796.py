@@ -57,9 +57,10 @@ def configure_application():
         "IFC_V710_MEASUREMENTS_TEST_ONLY": "1",
         "IFC_V711_MATERIAL_TEST_ONLY": "1",
         "IFC_V7111_SETTINGS_TEST_ONLY": "1",
+        "IFC_V712_OPTIMIZATION_TEST_ONLY": "1",
         "IFC_SESSION_SECRET_HEX": secrets.token_hex(32),
     })
-    from sprint342 import server_staging_v7111 as api
+    from sprint342 import server_staging_v712 as api
     from sprint342 import server_staging_v74 as ui
     if api.v69.server.DATABASE_URL != DATABASE:
         raise RuntimeError("Application database mismatch")
@@ -434,7 +435,7 @@ def serve_preview():
         temporary.replace(state)
         recorded = True
 
-        print("V7.11.2-Vorschau bereit: http://127.0.0.1:8080/premium",
+        print("V7.12-Vorschau bereit: http://127.0.0.1:8080/premium",
               flush=True)
         print("Testdaten neu eingerichtet." if fresh
               else "Vorhandene Testdaten weiterverwendet.", flush=True)

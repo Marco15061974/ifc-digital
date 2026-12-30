@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.11.2 – Test</title>
+<title>IFC Digital Premium V7.12 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -247,7 +247,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.11.2 · Staging</b>
+<b>IFC Digital Premium V7.12 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -369,6 +369,9 @@ Bei Stoßanschlüssen die erforderliche 180°-Ausrichtung kennzeichnen.</p>
 <div id="materialOrientations"></div>
 <button id="calculateMaterial" type="button" class="primary" disabled>
 Materialbedarf berechnen
+</button>
+<button id="optimizeMaterial" type="button" class="secondary" disabled>
+Zuschnittoptimierung vergleichen
 </button>
 <div id="materialStatus" class="status" role="status" aria-live="polite">
 Bitte Aufmaße laden.
@@ -757,7 +760,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.11.2 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.12 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -2410,6 +2413,7 @@ function updateMeasurementButtons(){
         !materialSettingsReady;
     $('calculateMaterial').disabled = $('calculateMaterial').disabled ||
         !materialSettingsReady || materialReviewRequired;
+    $('optimizeMaterial').disabled = $('calculateMaterial').disabled;
     $('materialOrientations').querySelectorAll('select').forEach(
         element=>element.disabled = !ready
     );
@@ -3259,9 +3263,10 @@ async function selectMaterialGroup(){
     if(value)await loadMaterialSettings();
 }
 
-async function calculateMaterialPlan(){
+async function calculateMaterialPlan(optimize=false){
     if(measurementBusy || !measurementLoaded ||
-       !trustedOrigin || !validSession() || !$('materialGroup').value)return;
+       !trustedOrigin || !validSession() || !$('materialGroup').value ||
+       !materialSettingsReady || materialReviewRequired)return;
     const context = measurementContext();
     const [film,side] = JSON.parse($('materialGroup').value);
     const allowance = Number($('materialAllowance').value);
@@ -3286,7 +3291,9 @@ async function calculateMaterialPlan(){
     updateMeasurementButtons();
     status('materialStatus','Materialbedarf wird berechnet ...');
     try{
-        const {response,data} = await jsonRequest('/api/v1/material/plan',{
+        const endpoint = optimize
+            ? '/api/v1/material/optimize' : '/api/v1/material/plan';
+        const {response,data} = await jsonRequest(endpoint,{
             method:'POST',
             headers:{
                 Authorization:'Bearer '+context.token,
@@ -3317,8 +3324,13 @@ async function calculateMaterialPlan(){
                row.id === item.measurement_id &&
                row.version === item.measurement_version
            )))throw Error('Aufmaße inzwischen geändert. Bitte erneut laden.');
-        materialPlan = plan;
-        renderMaterialPlan(plan);
+        const improved = optimize && data.optimization != null
+            ? confirmedOptimizationPlan(plan,data.optimization) : null;
+        materialPlan = improved || plan;
+        renderMaterialPlan(materialPlan);
+        if(optimize && plan.complete){
+            renderMaterialComparison(plan,improved);
+        }
         status('materialStatus',plan.complete
             ? 'Materialplanung berechnet.'
             : 'Planung unvollständig: Nicht alle Zuschnitte passen.',
@@ -3343,7 +3355,12 @@ for(const id of ['materialRollWidth','materialAllowance','materialRollLength']){
         status('materialStatus','Planung geändert. Bitte neu berechnen.');
     });
 }
-$('calculateMaterial').addEventListener('click',calculateMaterialPlan);
+$('calculateMaterial').addEventListener(
+    'click',()=>calculateMaterialPlan(false)
+);
+$('optimizeMaterial').addEventListener(
+    'click',()=>calculateMaterialPlan(true)
+);
 
 
 function materialTable(headers,rows){
@@ -3430,17 +3447,30 @@ function renderMaterialPlan(plan){
         container.append(materialTable(
             ['Element','Version','Stück nebeneinander',
              'Breite je Stück · mm','Reihenlänge · mm',
-             'Start auf Rolle · mm','Ausrichtung'],
-            roll.cut_rows.map(line=>[
-                line.window_ref,line.measurement_version,line.count,
-                line.width_each_mm,line.length_mm,line.offset_mm,
-                line.orientation_degrees+'°'
-            ])
+             'Start auf Rolle · mm','Start quer · mm','Ausrichtung'],
+            plan.optimized === true
+                ? roll.placements.map(piece=>[
+                    piece.window_ref+' · Stück '+piece.piece_number,
+                    piece.measurement_version,1,
+                    piece.width_mm,piece.length_mm,
+                    piece.y_mm,piece.x_mm,
+                    piece.orientation_degrees+'°'
+                ])
+                : roll.cut_rows.map(line=>[
+                    line.window_ref,line.measurement_version,line.count,
+                    line.width_each_mm,line.length_mm,line.offset_mm,0,
+                    line.orientation_degrees+'°'
+                ])
         ));
     }
-    add('p','Vorläufige Reihenbelegung ohne Optimierung zwischen '+
-        'unterschiedlichen Positionen. Restflächen können teilweise '+
-        'weiter nutzbar sein. Rollenenden sind nicht in der Restfläche enthalten.');
+    add('p',plan.optimized === true
+        ? 'Gemeinsame Reihen für unterschiedliche Positionen mit gleicher '+
+          'Zuschnittlänge. Vorgegebene Ausrichtungen bleiben erhalten. '+
+          'Keine Garantie für die bestmögliche Belegung. Rollenenden sind '+
+          'nicht in der Restfläche enthalten.'
+        : 'Vorläufige Reihenbelegung ohne Optimierung zwischen '+
+          'unterschiedlichen Positionen. Restflächen können teilweise '+
+          'weiter nutzbar sein. Rollenenden sind nicht in der Restfläche enthalten.');
 }
 
 
@@ -3615,6 +3645,9 @@ $('saveMaterialSettings').addEventListener('click',saveMaterialSettings);
 
 
 function materialRollGeometry(plan,roll){
+    if(plan.optimized === true){
+        return materialOptimizationGeometry(plan,roll);
+    }
     const shapes = [];
     let expectedOffset = 0;
     for(const line of roll.cut_rows){
@@ -3760,6 +3793,157 @@ function renderMaterialRollGraph(plan,roll){
         ' mm Breite. Nicht in der maßstäblichen Grafik enthalten.';
     figure.append(tail);
     return figure;
+}
+
+
+function materialOptimizationGeometry(plan,roll){
+    if(!Array.isArray(roll.placements) ||
+       !Array.isArray(roll.free_rectangles)){
+        throw Error('Optimierte Rollenbelegung fehlt.');
+    }
+    const positions = new Map(
+        plan.positions.map(item=>[item.measurement_id,item])
+    );
+    const shapes = roll.placements.map(piece=>{
+        const item = positions.get(piece.measurement_id);
+        if(!item ||
+           piece.measurement_version !== item.measurement_version ||
+           piece.width_mm !== item.planned_width_mm ||
+           piece.length_mm !== item.planned_length_mm ||
+           piece.orientation_degrees !== item.orientation_degrees){
+            throw Error('Optimierte Zuschnitte stimmen nicht mit dem Aufmaß überein.');
+        }
+        return {
+            kind:'cut',x:piece.x_mm,y:piece.y_mm,
+            width:piece.width_mm,height:piece.length_mm,
+            label:item.window_ref,version:item.measurement_version,
+            orientation:item.orientation_degrees,
+            piece:piece.piece_number
+        };
+    });
+    for(const rest of roll.free_rectangles){
+        shapes.push({
+            kind:'rest',x:rest.x_mm,y:rest.y_mm,
+            width:rest.width_mm,height:rest.length_mm,
+            label:'Restfläche'
+        });
+    }
+    const rows = new Map();
+    for(const shape of shapes){
+        if([shape.x,shape.y,shape.width,shape.height].some(
+            value=>!Number.isSafeInteger(value)
+        ) || shape.x < 0 || shape.y < 0 ||
+           shape.width <= 0 || shape.height <= 0 ||
+           shape.x+shape.width > plan.roll_width_mm ||
+           shape.y+shape.height > roll.used_length_mm){
+            throw Error('Optimierte Belegung überschreitet die Rollengrenze.');
+        }
+        if(!rows.has(shape.y))rows.set(shape.y,[]);
+        rows.get(shape.y).push(shape);
+    }
+    let nextY = 0;
+    for(const [y,row] of [...rows.entries()].sort((a,b)=>a[0]-b[0])){
+        if(y !== nextY)throw Error('Optimierte Reihen sind nicht lückenlos.');
+        row.sort((a,b)=>a.x-b.x);
+        let nextX = 0;
+        const height = row[0].height;
+        for(const shape of row){
+            if(shape.x !== nextX || shape.height !== height){
+                throw Error('Optimierte Reihen überlappen oder enthalten Lücken.');
+            }
+            nextX += shape.width;
+        }
+        if(nextX !== plan.roll_width_mm){
+            throw Error('Optimierte Reihenbreite stimmt nicht.');
+        }
+        nextY += height;
+    }
+    if(nextY !== roll.used_length_mm ||
+       roll.used_length_mm > plan.roll_length_mm){
+        throw Error('Optimierte Rollenlänge stimmt nicht.');
+    }
+    return shapes;
+}
+
+
+function confirmedOptimizationPlan(base,improvement){
+    if(!base.complete || !Array.isArray(improvement.rolls) ||
+       !improvement.rolls.length ||
+       improvement.rolls.length > base.rolls.length ||
+       !Number.isSafeInteger(improvement.used_length_mm) ||
+       improvement.used_length_mm <= 0 ||
+       improvement.used_length_mm > base.used_length_mm ||
+       (improvement.rolls.length === base.rolls.length &&
+        improvement.used_length_mm === base.used_length_mm)){
+        throw Error('Keine bestätigte Verbesserung.');
+    }
+    const plan = {...base,...improvement,optimized:true};
+    const pieces = new Set();
+    const counts = new Map();
+    let used = 0,area = 0;
+    plan.rolls.forEach((roll,index)=>{
+        if(roll.number !== index+1 ||
+           !Number.isSafeInteger(roll.used_length_mm) ||
+           roll.used_length_mm <= 0){
+            throw Error('Ungültige optimierte Rolle.');
+        }
+        materialOptimizationGeometry(plan,roll);
+        used += roll.used_length_mm;
+        for(const piece of roll.placements){
+            const item = base.positions.find(
+                row=>row.measurement_id === piece.measurement_id
+            );
+            const key = piece.measurement_id+':'+piece.piece_number;
+            if(!Number.isSafeInteger(piece.piece_number) ||
+               piece.piece_number < 1 ||
+               piece.piece_number > item.quantity || pieces.has(key)){
+                throw Error('Optimierte Stückzahlen stimmen nicht.');
+            }
+            pieces.add(key);
+            counts.set(item.measurement_id,
+                (counts.get(item.measurement_id)||0)+1);
+            area += piece.width_mm*piece.length_mm;
+        }
+    });
+    if(base.positions.some(
+        item=>counts.get(item.measurement_id) !== item.quantity
+    ) || used !== plan.used_length_mm || area !== base.cut_area_mm2 ||
+       plan.cut_area_mm2 !== area ||
+       plan.used_roll_area_mm2 !== base.roll_width_mm*used ||
+       plan.offcut_area_mm2 !== base.roll_width_mm*used-area){
+        throw Error('Optimierte Mengen oder Flächen stimmen nicht.');
+    }
+    return plan;
+}
+
+function renderMaterialComparison(base,improved){
+    const box = document.createElement('section');
+    box.id = 'materialComparison';
+    const title = document.createElement('h3');
+    title.textContent = 'Vergleich der Zuschnittplanung';
+    box.append(title);
+    const metres = mm=>(mm/1000).toLocaleString('de-DE',{
+        minimumFractionDigits:2,maximumFractionDigits:3
+    });
+    const row = (label,plan)=>[
+        label,plan.rolls.length,
+        metres(plan.used_length_mm)+' lfm',
+        measurementAreaLabel(BigInt(plan.offcut_area_mm2))+' m²'
+    ];
+    box.append(materialTable(
+        ['Variante','Rollen','Belegte Länge','Restfläche in belegter Länge'],
+        [row('Bisherige Reihenbelegung',base),
+         row(improved ? 'Optimierte Reihenbelegung' : 'Unverändert',
+             improved || base)]
+    ));
+    const note = document.createElement('p');
+    note.textContent = improved
+        ? 'Einsparung: '+metres(base.used_length_mm-improved.used_length_mm)+
+          ' lfm · '+(base.rolls.length-improved.rolls.length)+
+          ' Rollen weniger. Unten ist die optimierte Belegung dargestellt.'
+        : 'Keine Verbesserung gefunden. Die bisherige Belegung bleibt erhalten.';
+    box.append(note);
+    $('materialResult').prepend(box);
 }
 
 </script>
