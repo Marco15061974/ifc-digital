@@ -192,9 +192,28 @@ main{padding:15px}
 .material-roll-svg{display:block;width:100%;max-width:760px;height:auto;outline:1px solid #7b8b96;outline-offset:-1px}
 .material-roll-tail{padding:10px;border:1px dashed #7b8b96}
 @media print{
-    .material-roll-figure{break-inside:avoid;border-color:#999}
-    .material-roll-scroll{max-height:none;overflow:visible}
-    .material-roll-svg{width:auto;height:auto;max-height:180mm;max-width:100%}
+    .material-roll-figure{
+        break-before:page;
+        break-inside:avoid;
+        page-break-inside:avoid;
+        margin:0;padding:3mm;
+        border-color:#999;font-size:9pt;
+    }
+    .material-roll-figure figcaption{
+        break-after:avoid;margin-bottom:2mm;
+    }
+    .material-roll-scroll{
+        max-height:none;overflow:visible;
+        break-inside:avoid;
+    }
+    .material-roll-svg{
+        width:var(--roll-print-width);
+        height:var(--roll-print-height);
+        max-height:none;max-width:none;
+        print-color-adjust:exact;
+        -webkit-print-color-adjust:exact;
+    }
+    .material-roll-tail{padding:2mm}
 }
 
 </style>
@@ -3670,6 +3689,18 @@ function renderMaterialRollGraph(plan,roll){
         'aria-label':'Zuschnitte und Restflächen auf Rolle '+roll.number
     });
     svg.classList.add('material-roll-svg');
+    const printScale = Math.min(
+        250 / plan.roll_width_mm,
+        140 / roll.used_length_mm
+    );
+    svg.style.setProperty(
+        '--roll-print-width',
+        (plan.roll_width_mm * printScale) + 'mm'
+    );
+    svg.style.setProperty(
+        '--roll-print-height',
+        (roll.used_length_mm * printScale) + 'mm'
+    );
     for(const shape of shapes){
         const group = node('g');
         const rect = node('rect',{
