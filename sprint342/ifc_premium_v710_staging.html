@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>IFC Digital Premium V7.13.1 – Test</title>
+<title>IFC Digital Premium V7.14 – Test</title>
 <style>
 :root{
 font-family:system-ui,Arial,sans-serif;
@@ -248,7 +248,7 @@ main{padding:15px}
 
 <main>
 <div class="note">
-<b>IFC Digital Premium V7.13.1 · Staging</b>
+<b>IFC Digital Premium V7.14 · Staging</b>
 <p>Testumgebung. Projekte, Aufgaben und Teams sind ausschließlich Demo-Daten. Keine produktiven Kundendaten eingeben.</p>
 </div>
 
@@ -397,12 +397,16 @@ Zuschnittplan speichern
 Gespeicherten Zuschnittplan laden
 </button>
 <label for="cuttingPlanVersion">Planversion</label>
-<input id="cuttingPlanVersion" type="number" min="1" step="1"
-placeholder="Neueste" style="width:130px" disabled>
+<select id="cuttingPlanVersion" style="flex:1;min-width:220px;max-width:100%" disabled>
+<option value="">Neueste gespeicherte Version</option>
+</select>
+<button id="refreshCuttingPlans" type="button" class="secondary" disabled>Versionen aktualisieren</button>
+<button id="olderCuttingPlans" type="button" class="secondary hidden" disabled>Ältere Versionen anzeigen</button>
 </div>
 <div id="cuttingPlanStatus" class="status" role="status" aria-live="polite">
 Noch kein Zuschnittplan berechnet oder geladen.
 </div>
+<div id="cuttingPlanListStatus" class="status" role="status" aria-live="polite">Bitte Foliengruppe auswählen.</div>
 <div id="materialResult"></div>
 </div>
 
@@ -774,7 +778,7 @@ role="status" aria-live="polite">Bitte einen gültigen Einladungslink öffnen.</
 </div>
 </section>
 
-<footer>IFC Digital Premium V7.13.1 · Sprint 342 · Test · Nicht produktionsbereit</footer>
+<footer>IFC Digital Premium V7.14 · Sprint 342 · Test · Nicht produktionsbereit</footer>
 </main>
 </div>
 
@@ -812,6 +816,10 @@ let materialPlan = null;
 let savedCuttingPlanVersion = null;
 let materialPlanInput = null;
 let loadedCuttingPlan = null;
+let cuttingPlanVersions = [];
+let cuttingPlanListCursor = null;
+let cuttingPlanListEpoch = 0;
+let cuttingPlanListBusy = false;
 let materialSettingsVersion = null;
 let materialSettingsReady = false;
 let materialSettingsRevision = 0;
@@ -2474,7 +2482,7 @@ function clearMeasurements(){
     materialPlanInput = null;
     loadedCuttingPlan = null;
     savedCuttingPlanVersion = null;
-    $('cuttingPlanVersion').value = '';
+    resetCuttingPlanVersions();
     status('cuttingPlanStatus','Noch kein Zuschnittplan berechnet oder geladen.');
     $('materialTools').classList.add('hidden');
     $('materialGroup').replaceChildren();
@@ -3244,7 +3252,7 @@ function clearMaterialResult(){
 
 async function selectMaterialGroup(){
     savedCuttingPlanVersion = null;
-    $('cuttingPlanVersion').value = '';
+    resetCuttingPlanVersions();
     clearMaterialResult();
     materialSettingsRevision++;
     materialSettingsVersion = null;
@@ -3289,7 +3297,10 @@ async function selectMaterialGroup(){
         ? 'Ausrichtungen prüfen und Materialbedarf berechnen.'
         : 'Bitte Foliengruppe auswählen.');
     updateMeasurementButtons();
-    if(value)await loadMaterialSettings();
+    if(value){
+        await loadMaterialSettings();
+        if($('materialGroup').value === value)await refreshCuttingPlanVersions();
+    }
 }
 
 async function calculateMaterialPlan(optimize=false){
@@ -3991,12 +4002,143 @@ function renderMaterialComparison(base,improved){
 }
 
 
+function resetCuttingPlanVersions(){
+    cuttingPlanListEpoch++;
+    cuttingPlanListBusy = false;
+    cuttingPlanVersions = [];
+    cuttingPlanListCursor = null;
+    $('cuttingPlanVersion').replaceChildren(
+        new Option('Neueste gespeicherte Version','')
+    );
+    $('olderCuttingPlans').classList.add('hidden');
+    status('cuttingPlanListStatus','Bitte Foliengruppe auswählen.');
+}
+
+function cuttingPlanVersionLabel(record){
+    const [film,side] = JSON.parse($('materialGroup').value);
+    const current = measurementRows.filter(
+        row=>row.film_name === film && row.mounting_side === side
+    );
+    const stored = record.measurement_versions;
+    const obsolete = record.requires_review ||
+        current.length !== Object.keys(stored).length ||
+        current.some(row=>stored[String(row.id)] !== row.version);
+    const date = new Date(record.created_at).toLocaleString('de-DE',{
+        timeZone:'Europe/Berlin'
+    });
+    return 'Version '+record.version+(record.is_latest ? ' · Neueste' : '')+
+        ' · '+date+' · '+(record.created_by_name || 'Benutzer #'+record.created_by)+
+        ' · '+(record.variant === 'optimized' ? 'Optimiert' : 'Standard')+
+        ' · '+(obsolete ? 'Veraltet' : 'Passt zum aktuellen Aufmaß');
+}
+
+async function refreshCuttingPlanVersions(older=false,selectedRecord=null){
+    if(cuttingPlanListBusy || !measurementLoaded || !trustedOrigin ||
+       !validSession() || !$('materialGroup').value ||
+       (older && cuttingPlanListCursor === null))return;
+    const context = measurementContext();
+    const group = $('materialGroup').value;
+    const revision = materialSettingsRevision;
+    const epoch = ++cuttingPlanListEpoch;
+    const [film,side] = JSON.parse(group);
+    const selected = selectedRecord ? String(selectedRecord.version)
+        : $('cuttingPlanVersion').value;
+    const previous = cuttingPlanVersions.find(row=>String(row.version) === selected);
+    if(selectedRecord){
+        cuttingPlanVersions = cuttingPlanVersions.filter(row=>row.version !== selectedRecord.version);
+        cuttingPlanVersions.push(selectedRecord);
+        cuttingPlanVersions.sort((a,b)=>b.version-a.version);
+        const select = $('cuttingPlanVersion');
+        select.replaceChildren(new Option('Neueste gespeicherte Version',''));
+        for(const row of cuttingPlanVersions){
+            select.append(new Option(cuttingPlanVersionLabel(row),String(row.version)));
+        }
+        select.value = selected;
+    }
+    cuttingPlanListBusy = true;
+    updateSavedPlanButtons();
+    status('cuttingPlanListStatus','Gespeicherte Planversionen werden geladen ...');
+    try{
+        const payload = {project_id:context.project,film_name:film,mounting_side:side};
+        if(older)payload.before_version = cuttingPlanListCursor;
+        const result = await cuttingPlanRequest('list',payload,context);
+        if(epoch !== cuttingPlanListEpoch ||
+           !settingsContextValid(context,revision,group))return;
+        const versions = result.versions;
+        const cursor = result.next_before_version;
+        if(result.project_id !== context.project || result.film_name !== film ||
+           result.mounting_side !== side || !Number.isSafeInteger(result.latest_version) ||
+           result.latest_version < 0 || !Array.isArray(versions) || versions.length > 50 ||
+           versions.some((row,index)=>
+               !Number.isSafeInteger(row.version) || row.version < 1 ||
+               row.version > result.latest_version ||
+               (index > 0 && row.version >= versions[index-1].version) ||
+               (older && row.version >= cuttingPlanListCursor) ||
+               !['standard','optimized'].includes(row.variant) ||
+               !Number.isFinite(new Date(row.created_at).getTime()) ||
+               !Number.isSafeInteger(row.created_by) || row.created_by < 1 ||
+               typeof row.created_by_name !== 'string' ||
+               typeof row.requires_review !== 'boolean' ||
+               row.is_latest !== (row.version === result.latest_version) ||
+               !row.measurement_versions || typeof row.measurement_versions !== 'object' ||
+               Array.isArray(row.measurement_versions)
+           ) || (cursor !== null && (!versions.length ||
+               !Number.isSafeInteger(cursor) || cursor !== versions.at(-1).version))){
+            throw Error('Versionsliste ist nicht bestätigt. Bitte erneut laden.');
+        }
+        if(older && cuttingPlanVersions.length &&
+           cuttingPlanVersions[0].version !== result.latest_version){
+            throw Error('Neue Planversion vorhanden. Bitte Versionen aktualisieren.');
+        }
+        const combined = older ? [...cuttingPlanVersions,...versions] : versions;
+        const unique = new Map(combined.map(row=>[row.version,row]));
+        const retained = selectedRecord || previous;
+        if(retained && !unique.has(retained.version)){
+            unique.set(retained.version,{
+                ...retained,is_latest:retained.version === result.latest_version
+            });
+        }
+        cuttingPlanVersions = [...unique.values()].sort((a,b)=>b.version-a.version);
+        cuttingPlanListCursor = cursor;
+        const select = $('cuttingPlanVersion');
+        select.replaceChildren(new Option('Neueste gespeicherte Version',''));
+        for(const row of cuttingPlanVersions){
+            select.append(new Option(cuttingPlanVersionLabel(row),String(row.version)));
+        }
+        select.value = [...select.options].some(option=>option.value === selected)
+            ? selected : '';
+        $('olderCuttingPlans').classList.toggle('hidden',cursor === null);
+        status('cuttingPlanListStatus',cuttingPlanVersions.length
+            ? cuttingPlanVersions.length+' gespeicherte Planversionen angezeigt.'+
+              (cursor !== null ? ' Weitere Versionen sind verfügbar.' : '')
+            : 'Noch kein Zuschnittplan gespeichert. Bitte zunächst berechnen.','ok');
+    }catch(error){
+        if(epoch === cuttingPlanListEpoch && settingsContextValid(context,revision,group)){
+            status('cuttingPlanListStatus',error.message,'error');
+        }
+    }finally{
+        if(epoch === cuttingPlanListEpoch){
+            cuttingPlanListBusy = false;
+            updateSavedPlanButtons();
+        }
+    }
+}
+
+$('refreshCuttingPlans').addEventListener('click',()=>refreshCuttingPlanVersions());
+$('olderCuttingPlans').addEventListener('click',()=>refreshCuttingPlanVersions(true));
+$('cuttingPlanVersion').addEventListener('change',()=>{
+    status('cuttingPlanListStatus','Auswahl geändert. Zum Anzeigen „Gespeicherten Zuschnittplan laden“ wählen.');
+});
+
+
 function updateSavedPlanButtons(){
     const ready = trustedOrigin && !!token && !busy && !measurementBusy &&
         measurementLoaded && !!$('materialGroup').value;
-    $('loadCuttingPlan').disabled = !ready;
-    $('cuttingPlanVersion').disabled = !ready;
-    $('saveCuttingPlan').disabled = !ready || !materialPlan ||
+    $('loadCuttingPlan').disabled = !ready || cuttingPlanListBusy;
+    $('cuttingPlanVersion').disabled = !ready || cuttingPlanListBusy;
+    $('refreshCuttingPlans').disabled = !ready || cuttingPlanListBusy;
+    $('olderCuttingPlans').disabled = !ready || cuttingPlanListBusy || cuttingPlanListCursor === null;
+    $('saveCuttingPlan').disabled = !ready || cuttingPlanListBusy || !materialPlan ||
         !materialPlan.complete || !materialPlanInput || !!loadedCuttingPlan ||
         !Number.isSafeInteger(savedCuttingPlanVersion);
 }
@@ -4153,6 +4295,7 @@ async function loadCuttingPlan(){
                 'Noch kein Zuschnittplan gespeichert. Bitte zunächst berechnen.');
         }else{
             displaySavedCuttingPlan(record,context,group);
+            await refreshCuttingPlanVersions(false,record);
         }
     }catch(error){
         if(settingsContextValid(context,revision,group)){
@@ -4213,7 +4356,7 @@ async function saveCuttingPlan(){
         const record = await cuttingPlanRequest('save',payload,context);
         if(!settingsContextValid(context,revision,group))return;
         displaySavedCuttingPlan(record,context,group);
-        $('cuttingPlanVersion').value = '';
+        await refreshCuttingPlanVersions(false,record);
         status('cuttingPlanStatus',
             (record.changed === false
                 ? 'Zuschnittplan unverändert · Version '

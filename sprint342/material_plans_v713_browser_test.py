@@ -98,7 +98,7 @@ class PlanBrowserTests(OptimizationBrowserTests):
         self.page.locator("#materialAllowance").fill("10")
         self.calculate()
         self.save_current_plan(2)
-        self.page.locator("#cuttingPlanVersion").fill("1")
+        self.page.locator("#cuttingPlanVersion").select_option("1")
         self.page.locator("#loadCuttingPlan").click()
         stamp = self.page.locator("#savedCuttingPlanStamp")
         expect(stamp).to_contain_text("Version 1 · Standard")

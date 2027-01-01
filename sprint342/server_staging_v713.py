@@ -8,7 +8,8 @@ from sprint342.material_plans_v713 import MaterialPlansV713
 
 LOAD_PATH = "/api/v1/material/plans/load"
 SAVE_PATH = "/api/v1/material/plans/save"
-PLAN_PATHS = {LOAD_PATH, SAVE_PATH}
+LIST_PATH = "/api/v1/material/plans/list"
+PLAN_PATHS = {LOAD_PATH, SAVE_PATH, LIST_PATH}
 
 
 class Handler(v712.Handler):
@@ -75,7 +76,10 @@ class Handler(v712.Handler):
             return
 
         key_fields = {"project_id", "film_name", "mounting_side"}
-        if path == LOAD_PATH:
+        if path == LIST_PATH:
+            if set(data) not in (key_fields, key_fields | {"before_version"}):
+                return self.measurement_error(400, "invalid_data")
+        elif path == LOAD_PATH:
             if set(data) not in (key_fields, key_fields | {"version"}):
                 return self.measurement_error(400, "invalid_data")
         else:
@@ -94,7 +98,11 @@ class Handler(v712.Handler):
             token, data["project_id"],
             data["film_name"], data["mounting_side"],
         )
-        if path == LOAD_PATH:
+        if path == LIST_PATH:
+            saved = service.list_versions(
+                *key, before_version=data.get("before_version")
+            )
+        elif path == LOAD_PATH:
             saved = service.load(*key, version=data.get("version"))
         else:
             saved = service.save(

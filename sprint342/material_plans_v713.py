@@ -103,6 +103,63 @@ class MaterialPlansV713:
         })
         return result
 
+    def list_versions(self, token, project_id, film_name, mounting_side,
+                      before_version=None):
+        _, key = self._key(
+            token, project_id, film_name, mounting_side, "measurements.read"
+        )
+        if before_version is not None and (
+            type(before_version) is not int
+            or not 1 <= before_version <= 9223372036854775807
+        ):
+            raise MeasurementInputError("Invalid plan cursor")
+        with self.auth.connect() as conn:
+            conn.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
+            latest = conn.execute(
+                "SELECT COALESCE(MAX(version),0) "
+                "FROM ifc_material_plan_versions "
+                "WHERE project_id=%s AND film_name=%s AND mounting_side=%s",
+                key
+            ).fetchone()[0]
+            cursor = "" if before_version is None else " AND p.version < %s"
+            arguments = key if before_version is None else key + (before_version,)
+            rows = conn.execute(
+                "SELECT p.version,p.variant,p.created_at,p.created_by,"
+                "u.display_name,p.measurement_versions "
+                "FROM ifc_material_plan_versions p "
+                "LEFT JOIN ifc_users u ON u.id=p.created_by "
+                "WHERE p.project_id=%s AND p.film_name=%s "
+                "AND p.mounting_side=%s" + cursor +
+                " ORDER BY p.version DESC LIMIT 51",
+                arguments
+            ).fetchall()
+            current = conn.execute(
+                "SELECT id,version FROM ifc_measurements "
+                "WHERE project_id=%s AND film_name=%s AND mounting_side=%s "
+                "ORDER BY id", key
+            ).fetchall()
+            self._key(token, *key, "measurements.read")
+        active = {str(uid): version for uid, version in current}
+        versions = []
+        for version, variant, created_at, actor, name, stored in rows[:50]:
+            versions.append({
+                "version": version, "variant": variant,
+                "created_at": created_at.isoformat(), "created_by": actor,
+                "created_by_name": name or "Benutzer #" + str(actor),
+                "is_latest": version == latest,
+                "requires_review": stored != active,
+                "measurement_versions": stored,
+            })
+        return {
+            "project_id": key[0], "film_name": key[1],
+            "mounting_side": key[2], "latest_version": latest,
+            "versions": versions,
+            "next_before_version": versions[-1]["version"]
+                if len(rows) > 50 else None,
+        }
+
     def save(self, token, project_id, film_name, mounting_side,
              roll_width_mm, roll_length_mm, allowance_mm,
              orientation_state, variant, expected_version):
